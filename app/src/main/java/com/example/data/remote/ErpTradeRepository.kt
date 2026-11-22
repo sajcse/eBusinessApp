@@ -993,7 +993,14 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         )
                     }
                 }
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "SALE_$targetAction", "SALES", saleId, "$targetAction on $invoiceNo")
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "SALE_$targetAction", "SALES", saleId,
+                    "$targetAction on $invoiceNo",
+                    changeType = "MODIFIED",
+                    entityRef = invoiceNo,
+                    beforeSnapshot = "$invoiceNo [$status] | Total ${MoneyUtils.formatBdt(total)}",
+                    afterSnapshot = "$invoiceNo [$targetAction] | Total ${MoneyUtils.formatBdt(total)}"
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1575,7 +1582,14 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         )
                     }
                 }
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "PO_$action", "PURCHASE", purchaseId, "$action on $poNo")
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "PO_$action", "PURCHASE", purchaseId,
+                    "$action on $poNo",
+                    changeType = if (action == "RETURN") "REVERSED" else "MODIFIED",
+                    entityRef = poNo,
+                    beforeSnapshot = "$poNo [$status] | $vendorName | Total ${MoneyUtils.formatBdt(total)}",
+                    afterSnapshot = "$poNo [$action] | $vendorName | Total ${MoneyUtils.formatBdt(total)}"
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1591,7 +1605,8 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
     suspend fun deleteSales(
         shop: Shop,
         role: UserRole,
-        saleIds: List<String>
+        saleIds: List<String>,
+        reason: String = ""
     ): Result<Int> {
         val path = "shops/${shop.id}/sales"
         return try {
@@ -1630,12 +1645,20 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
 
                     val invoiced = saleSnap.getBoolean("invoiced") ?: false
                     val duePaisa = saleSnap.getLong("duePaisa") ?: 0L
+                    val paidPaisa = saleSnap.getLong("paidPaisa") ?: 0L
+                    val totalPaisa = saleSnap.getLong("totalPaisa") ?: 0L
+                    val saleStatus = saleSnap.getString("status") ?: ""
                     val customerId = saleSnap.getString("customerId") ?: ""
+                    val customerName = saleSnap.getString("customerName") ?: "Walk-in"
                     val invNo = saleSnap.getString("invoiceNumber") ?: saleId
                     val custRef = if (invoiced && duePaisa > 0L && customerId.isNotBlank() && customerId != "walkin") {
                         base.shopSubCol(uid, shop.id, "contacts").document(customerId)
                     } else null
                     val custSnap = custRef?.let { tx.get(it) }
+
+                    val jeCount = jeSnaps.count { it.exists() }
+                    val payCount = paySnaps.count { it.exists() }
+                    val movCount = movSnaps.count { it.exists() }
 
                     // --- ALL READS COMPLETE; BEGIN ATOMIC ROLLBACK WRITES ---
                     base.rollbackJournalsAndAccountsInTx(tx, jeSnaps, acctSnaps)
@@ -1658,8 +1681,13 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     tx.delete(saleRef)
 
                     base.writeAuditLogInTx(
-                        tx, uid, shop.id, role, "DELETE_SALES", "SALES", saleId,
-                        "Deleted sale $invNo & cascaded ${jeSnaps.count { it.exists() }} journal(s), ${paySnaps.count { it.exists() }} payment(s), ${movSnaps.count { it.exists() }} stock movement(s)"
+                        tx, uid, shop.id, role, "DELETE_SALE", "SALES", saleId,
+                        "Deleted sale $invNo (${MoneyUtils.formatBdt(totalPaisa)}) & rolled back $jeCount journal(s), $payCount payment(s), $movCount stock mov(s)",
+                        changeType = "DELETED",
+                        entityRef = invNo,
+                        beforeSnapshot = "$invNo [$saleStatus] | $customerName | Total ${MoneyUtils.formatBdt(totalPaisa)} | Paid ${MoneyUtils.formatBdt(paidPaisa)} | Due ${MoneyUtils.formatBdt(duePaisa)}",
+                        afterSnapshot = "DELETED ($jeCount journal(s), $payCount payment(s), $movCount stock movement(s) rolled back)",
+                        reason = reason.ifBlank { null }
                     )
                 }.await()
                 deletedCount += 1
@@ -1676,7 +1704,8 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
     suspend fun deletePurchases(
         shop: Shop,
         role: UserRole,
-        purchaseIds: List<String>
+        purchaseIds: List<String>,
+        reason: String = ""
     ): Result<Int> {
         val path = "shops/${shop.id}/purchases"
         return try {
@@ -1715,12 +1744,20 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
 
                     val billed = poSnap.getBoolean("billed") ?: false
                     val duePaisa = poSnap.getLong("duePaisa") ?: 0L
+                    val paidPaisa = poSnap.getLong("paidPaisa") ?: 0L
+                    val totalPaisa = poSnap.getLong("totalPaisa") ?: 0L
+                    val poStatus = poSnap.getString("status") ?: ""
                     val vendorId = poSnap.getString("vendorId") ?: ""
+                    val vendorName = poSnap.getString("vendorName") ?: "Vendor"
                     val poNo = poSnap.getString("poNumber") ?: poId
                     val vendRef = if (billed && duePaisa > 0L && vendorId.isNotBlank()) {
                         base.shopSubCol(uid, shop.id, "contacts").document(vendorId)
                     } else null
                     val vendSnap = vendRef?.let { tx.get(it) }
+
+                    val jeCount = jeSnaps.count { it.exists() }
+                    val payCount = paySnaps.count { it.exists() }
+                    val movCount = movSnaps.count { it.exists() }
 
                     // --- ALL READS COMPLETE; BEGIN ATOMIC ROLLBACK WRITES ---
                     base.rollbackJournalsAndAccountsInTx(tx, jeSnaps, acctSnaps)
@@ -1743,8 +1780,13 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     tx.delete(poRef)
 
                     base.writeAuditLogInTx(
-                        tx, uid, shop.id, role, "DELETE_PURCHASES", "PURCHASE", poId,
-                        "Deleted purchase $poNo & cascaded ${jeSnaps.count { it.exists() }} journal(s), ${paySnaps.count { it.exists() }} payment(s), ${movSnaps.count { it.exists() }} stock movement(s)"
+                        tx, uid, shop.id, role, "DELETE_PURCHASE", "PURCHASE", poId,
+                        "Deleted purchase $poNo (${MoneyUtils.formatBdt(totalPaisa)}) & rolled back $jeCount journal(s), $payCount payment(s), $movCount stock mov(s)",
+                        changeType = "DELETED",
+                        entityRef = poNo,
+                        beforeSnapshot = "$poNo [$poStatus] | $vendorName | Total ${MoneyUtils.formatBdt(totalPaisa)} | Paid ${MoneyUtils.formatBdt(paidPaisa)} | Due ${MoneyUtils.formatBdt(duePaisa)}",
+                        afterSnapshot = "DELETED ($jeCount journal(s), $payCount payment(s), $movCount stock movement(s) rolled back)",
+                        reason = reason.ifBlank { null }
                     )
                 }.await()
                 deletedCount += 1

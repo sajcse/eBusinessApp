@@ -385,6 +385,11 @@ data class AuditLog(
     val module: String = "",
     val entityId: String = "",
     val summary: String = "",
+    val changeType: String = "",
+    val entityRef: String = "",
+    val beforeSnapshot: String = "",
+    val afterSnapshot: String = "",
+    val reason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

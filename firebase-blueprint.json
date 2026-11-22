@@ -261,7 +261,7 @@
     },
     "AuditLog": {
       "title": "AuditLog",
-      "description": "Immutable append-only ERP audit log",
+      "description": "Immutable append-only ERP audit log with modification and deletion history snapshots",
       "type": "object",
       "properties": {
         "shopId": { "type": "string" },
@@ -271,6 +271,11 @@
         "module": { "type": "string" },
         "entityId": { "type": "string" },
         "summary": { "type": "string" },
+        "changeType": { "type": "string", "enum": ["CREATED", "MODIFIED", "REVERSED", "DELETED"] },
+        "entityRef": { "type": "string" },
+        "beforeSnapshot": { "type": "string" },
+        "afterSnapshot": { "type": "string" },
+        "reason": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["shopId", "actorUid", "actorRole", "action", "module", "entityId", "summary", "createdAt"]

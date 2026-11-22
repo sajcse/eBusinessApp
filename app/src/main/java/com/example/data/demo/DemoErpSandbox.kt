@@ -23,6 +23,7 @@ import com.example.data.remote.ErpTradeRepository
 import com.example.domain.AccountType
 import com.example.domain.AccountingEngine
 import com.example.domain.AppLanguage
+import com.example.domain.AuditTrailEngine
 import com.example.domain.ChartOfAccountsDefaults
 import com.example.domain.ExpenseStatus
 import com.example.domain.InventoryEngine
@@ -371,7 +372,55 @@ class DemoErpSandbox {
         )
 
         val logs = listOf(
-            AuditLog("demo_aud_1", shopId, "demo_local_user", UserRole.ADMIN.name, "DEMO_SESSION_STARTED", "SETTINGS", shopId, "Started interactive local Demo Sandbox with balanced Dhaka Smart Mart data", nowTs(now))
+            AuditLog(
+                id = "demo_aud_6", shopId = shopId, actorUid = "demo_local_user", actorRole = UserRole.SALESPERSON.name,
+                action = "CREATE_POS_SALE", module = "SALES", entityId = "demo_sale_3",
+                summary = "Posted POS sale INV-10023 (৳13,597.50) via MFS & auto-journal JE-00007",
+                changeType = "CREATED", entityRef = "INV-10023",
+                afterSnapshot = AuditTrailEngine.saleSnapshot(sales[2]),
+                createdAt = nowTs(now - 3_600_000L)
+            ),
+            AuditLog(
+                id = "demo_aud_5", shopId = shopId, actorUid = "demo_local_user", actorRole = UserRole.ACCOUNTANT.name,
+                action = "EXPENSE_PAY", module = "EXPENSES", entityId = "demo_exp_2",
+                summary = "Approved & paid Electricity expense EXP-00102 (৳3,200.00) via CASH",
+                changeType = "MODIFIED", entityRef = "EXP-00102",
+                beforeSnapshot = "EXP-00102 [APPROVED] | Electricity | ৳3,200.00",
+                afterSnapshot = "EXP-00102 [PAID] | Electricity | ৳3,200.00 via Cash",
+                createdAt = nowTs(now - day + 3_600_000L)
+            ),
+            AuditLog(
+                id = "demo_aud_4", shopId = shopId, actorUid = "demo_local_user", actorRole = UserRole.ACCOUNTANT.name,
+                action = "VENDOR_PAYMENT", module = "PURCHASE", entityId = "demo_po_1",
+                summary = "Paid ৳1,180.50 via Bank to City Wholesale Distributors against PO-00412",
+                changeType = "MODIFIED", entityRef = "PO-00412",
+                beforeSnapshot = "PO-00412 [BILLED] | Due ৳12,400.50",
+                afterSnapshot = "PO-00412 [BILLED] | Paid ৳1,180.50 | Due ৳11,220.00",
+                createdAt = nowTs(now - day)
+            ),
+            AuditLog(
+                id = "demo_aud_3", shopId = shopId, actorUid = "demo_local_user", actorRole = UserRole.SHOP_MANAGER.name,
+                action = "SALE_INVOICE", module = "SALES", entityId = "demo_sale_2",
+                summary = "Posted split-payment sale INV-10022 for Karim Super Store (৳9,586.50)",
+                changeType = "CREATED", entityRef = "INV-10022",
+                afterSnapshot = AuditTrailEngine.saleSnapshot(sales[1]),
+                createdAt = nowTs(now - day - 1_800_000L)
+            ),
+            AuditLog(
+                id = "demo_aud_2", shopId = shopId, actorUid = "demo_local_user", actorRole = UserRole.ACCOUNTANT.name,
+                action = "POST_OPENING_JOURNAL", module = "ACCOUNTING", entityId = "demo_je_1",
+                summary = "Posted Opening Balance journal JE-00001 (DR=CR ৳6,95,350.00)",
+                changeType = "CREATED", entityRef = "JE-00001",
+                afterSnapshot = AuditTrailEngine.journalSnapshot(journals.last()),
+                createdAt = nowTs(now - 3 * day)
+            ),
+            AuditLog(
+                id = "demo_aud_1", shopId = shopId, actorUid = "demo_local_user", actorRole = UserRole.ADMIN.name,
+                action = "DEMO_SESSION_STARTED", module = "SETTINGS", entityId = shopId,
+                summary = "Started interactive local Demo Sandbox with balanced Dhaka Smart Mart data",
+                changeType = "CREATED", entityRef = primaryShop.shopName,
+                createdAt = nowTs(now - 3 * day - 60_000L)
+            )
         )
 
         shopsById[shopId] = ShopData(primaryShop, products, categories, movements, contacts, sales, purchases, payments, expenses, accounts, journals, logs, staff)
@@ -464,16 +513,32 @@ class DemoErpSandbox {
         return data.copy(accounts = updatedAccounts, journalEntries = listOf(entry) + data.journalEntries)
     }
 
-    private fun appendAudit(data: ShopData, action: String, module: String, entityId: String, summary: String): ShopData {
+    private fun appendAudit(
+        data: ShopData,
+        action: String,
+        module: String,
+        entityId: String,
+        summary: String,
+        changeType: String = "",
+        entityRef: String = "",
+        beforeSnapshot: String = "",
+        afterSnapshot: String = "",
+        reason: String = ""
+    ): ShopData {
         val log = AuditLog(
             id = "aud_${UUID.randomUUID().toString().take(8)}",
             shopId = data.shop.id,
             actorUid = "demo_local_user",
             actorRole = activeRole().name,
-            action = action,
-            module = module,
-            entityId = entityId,
-            summary = summary,
+            action = action.take(60),
+            module = module.take(40),
+            entityId = entityId.take(128),
+            summary = summary.take(300),
+            changeType = changeType.trim().uppercase(),
+            entityRef = entityRef.trim().take(120),
+            beforeSnapshot = beforeSnapshot.trim().take(600),
+            afterSnapshot = afterSnapshot.trim().take(600),
+            reason = reason.trim().take(250),
             createdAt = nowTs()
         )
         return data.copy(auditLogs = listOf(log) + data.auditLogs)
@@ -1293,7 +1358,50 @@ class DemoErpSandbox {
                     next = applyJournal(next.copy(expenses = next.expenses.map { if (it.id == expenseId) it.copy(status = ExpenseStatus.PAID.name, paymentMethod = resolved.code) else it }), je, "EXPENSE_PAYMENT", expenseId, "Paid ${exp.expenseNumber} via ${resolved.label}", now)
                 }
             }
-            appendAudit(next, "EXPENSE_$action", "EXPENSES", expenseId, "$action on ${exp.expenseNumber}")
+            val updatedExp = next.expenses.firstOrNull { it.id == expenseId } ?: exp
+            appendAudit(
+                next, "EXPENSE_$action", "EXPENSES", expenseId,
+                "$action on ${exp.expenseNumber} (${MoneyUtils.formatBdt(exp.amountPaisa)})",
+                changeType = "MODIFIED",
+                entityRef = exp.expenseNumber,
+                beforeSnapshot = AuditTrailEngine.expenseSnapshot(exp),
+                afterSnapshot = AuditTrailEngine.expenseSnapshot(updatedExp)
+            )
+        }
+    }
+
+    fun updateExpense(
+        expenseId: String,
+        description: String,
+        receiptRef: String,
+        paymentMethod: String,
+        reason: String = ""
+    ): Result<Unit> = runCatching {
+        val cur = currentData()
+        PermissionGuard.requirePermission(activeRole(), Permission.MANAGE_EXPENSES, cur.shop.rolePermissions)
+        val exp = cur.expenses.firstOrNull { it.id == expenseId } ?: error("Expense not found.")
+        require(exp.status != ExpenseStatus.PAID.name && exp.status != ExpenseStatus.REJECTED.name) {
+            "Paid or rejected expenses cannot be modified."
+        }
+        val cleanDesc = description.trim().take(250)
+        val cleanRef = receiptRef.trim().take(80)
+        val cleanMethod = if (paymentMethod.equals("UNPAID", ignoreCase = true)) {
+            "UNPAID"
+        } else {
+            cur.shop.resolvePaymentMethod(paymentMethod).code.take(40)
+        }
+        val updatedExp = exp.copy(description = cleanDesc, receiptRef = cleanRef, paymentMethod = cleanMethod)
+        updateCurrentData { d ->
+            appendAudit(
+                d.copy(expenses = d.expenses.map { if (it.id == expenseId) updatedExp else it }),
+                "UPDATE_EXPENSE", "EXPENSES", expenseId,
+                "Modified expense ${exp.expenseNumber} (${MoneyUtils.formatBdt(exp.amountPaisa)})",
+                changeType = "MODIFIED",
+                entityRef = exp.expenseNumber,
+                beforeSnapshot = "Method: ${exp.paymentMethod} | Desc: ${exp.description.ifBlank { "-" }} | Ref: ${exp.receiptRef.ifBlank { "-" }}",
+                afterSnapshot = "Method: $cleanMethod | Desc: ${cleanDesc.ifBlank { "-" }} | Ref: ${cleanRef.ifBlank { "-" }}",
+                reason = reason
+            )
         }
     }
 
@@ -1308,7 +1416,17 @@ class DemoErpSandbox {
             AccountingEngine.DraftJournalLine(debitCode, debitName, debitPaisa = amountPaisa),
             AccountingEngine.DraftJournalLine(creditCode, creditName, creditPaisa = amountPaisa)
         ))
-        updateCurrentData { d -> appendAudit(applyJournal(d, je, "MANUAL", "manual_$now", description, now), "POST_MANUAL_JOURNAL", "ACCOUNTING", "manual_$now", description) }
+        updateCurrentData { d ->
+            val next = applyJournal(d, je, "MANUAL", "manual_$now", description, now)
+            val created = next.journalEntries.first()
+            appendAudit(
+                next, "POST_MANUAL_JOURNAL", "ACCOUNTING", created.id,
+                "Posted ${created.entryNumber} (${MoneyUtils.formatBdt(amountPaisa)}): ${description.trim().take(180)}",
+                changeType = "CREATED",
+                entityRef = created.entryNumber,
+                afterSnapshot = AuditTrailEngine.journalSnapshot(created)
+            )
+        }
     }
 
     fun reverseJournalEntry(entry: JournalEntry): Result<Unit> = runCatching {
@@ -1320,15 +1438,20 @@ class DemoErpSandbox {
         val revJe = AccountingEngine.buildReversalJournal(entry.lines.map { AccountingEngine.DraftJournalLine(it.accountCode, it.accountName, it.debitPaisa, it.creditPaisa) })
         updateCurrentData { d ->
             val withRev = applyJournal(d, revJe, "REVERSAL", entry.id, "Reversal of ${entry.entryNumber}", now)
-            val revId = withRev.journalEntries.first().id
+            val revEntry = withRev.journalEntries.first()
             appendAudit(
-                withRev.copy(journalEntries = withRev.journalEntries.map { if (it.id == entry.id) it.copy(status = "REVERSED", reversedByEntryId = revId) else it }),
-                "REVERSE_JOURNAL", "ACCOUNTING", entry.id, "Reversed ${entry.entryNumber}"
+                withRev.copy(journalEntries = withRev.journalEntries.map { if (it.id == entry.id) it.copy(status = "REVERSED", reversedByEntryId = revEntry.id) else it }),
+                "REVERSE_JOURNAL", "ACCOUNTING", entry.id,
+                "Reversed ${entry.entryNumber} (${MoneyUtils.formatBdt(entry.totalDebitPaisa)}) via ${revEntry.entryNumber}",
+                changeType = "REVERSED",
+                entityRef = entry.entryNumber,
+                beforeSnapshot = AuditTrailEngine.journalSnapshot(entry),
+                afterSnapshot = "${entry.entryNumber} [REVERSED] -> Offset by ${revEntry.entryNumber}"
             )
         }
     }
 
-    // --- CHART OF ACCOUNTS ADD & REMOVE ---
+    // --- CHART OF ACCOUNTS ADD, RENAME & REMOVE ---
 
     fun addLedgerAccount(code: String, name: String, accountType: AccountType, subType: String): Result<Unit> = runCatching {
         val cur = currentData()
@@ -1348,11 +1471,39 @@ class DemoErpSandbox {
             systemAccount = false
         )
         updateCurrentData { d ->
-            appendAudit(d.copy(accounts = d.accounts + acct), "ADD_ACCOUNT", "ACCOUNTING", acct.id, "Added custom account $cleanCode — ${acct.name}")
+            appendAudit(
+                d.copy(accounts = d.accounts + acct), "ADD_ACCOUNT", "ACCOUNTING", acct.id,
+                "Added custom account $cleanCode — ${acct.name}",
+                changeType = "CREATED",
+                entityRef = "$cleanCode • ${acct.name}",
+                afterSnapshot = AuditTrailEngine.accountSnapshot(acct)
+            )
         }
     }
 
-    fun deleteLedgerAccount(accountId: String): Result<Unit> = runCatching {
+    fun renameLedgerAccount(accountId: String, newName: String, reason: String = ""): Result<Unit> = runCatching {
+        val cur = currentData()
+        PermissionGuard.requirePermission(activeRole(), Permission.MANAGE_ACCOUNTING, cur.shop.rolePermissions)
+        val cleanName = newName.trim().take(100)
+        require(cleanName.isNotBlank()) { "Account name is required." }
+        val acct = cur.accounts.firstOrNull { it.id == accountId } ?: error("Account not found.")
+        require(!acct.name.equals(cleanName, ignoreCase = false)) { "New name is unchanged." }
+        val updated = acct.copy(name = cleanName)
+        updateCurrentData { d ->
+            appendAudit(
+                d.copy(accounts = d.accounts.map { if (it.id == accountId) updated else it }),
+                "RENAME_ACCOUNT", "ACCOUNTING", accountId,
+                "Renamed account ${acct.code}: '${acct.name}' -> '$cleanName'",
+                changeType = "MODIFIED",
+                entityRef = "${acct.code} • $cleanName",
+                beforeSnapshot = AuditTrailEngine.accountSnapshot(acct),
+                afterSnapshot = AuditTrailEngine.accountSnapshot(updated),
+                reason = reason
+            )
+        }
+    }
+
+    fun deleteLedgerAccount(accountId: String, reason: String = ""): Result<Unit> = runCatching {
         val cur = currentData()
         PermissionGuard.requirePermission(activeRole(), Permission.DELETE_ACCOUNTING, cur.shop.rolePermissions)
         val acct = cur.accounts.firstOrNull { it.id == accountId } ?: error("Account not found.")
@@ -1371,7 +1522,16 @@ class DemoErpSandbox {
         }
         require(acct.balancePaisa == 0L) { "Account '${acct.name}' has a non-zero balance (${MoneyUtils.formatBdt(acct.balancePaisa)})." }
         updateCurrentData { d ->
-            appendAudit(d.copy(accounts = d.accounts.filterNot { it.id == accountId }), "DELETE_ACCOUNT", "ACCOUNTING", accountId, "Deleted account ${acct.code} — ${acct.name}")
+            appendAudit(
+                d.copy(accounts = d.accounts.filterNot { it.id == accountId }),
+                "DELETE_ACCOUNT", "ACCOUNTING", accountId,
+                "Deleted ledger account ${acct.code} — ${acct.name}",
+                changeType = "DELETED",
+                entityRef = "${acct.code} • ${acct.name}",
+                beforeSnapshot = AuditTrailEngine.accountSnapshot(acct),
+                afterSnapshot = "DELETED from Chart of Accounts",
+                reason = reason
+            )
         }
     }
 
@@ -1513,7 +1673,7 @@ class DemoErpSandbox {
         ) to toDelete.size
     }
 
-    fun deleteSales(saleIds: List<String>): Result<Int> = runCatching {
+    fun deleteSales(saleIds: List<String>, reason: String = ""): Result<Int> = runCatching {
         val cur = currentData()
         PermissionGuard.requirePermission(activeRole(), Permission.DELETE_SALES, cur.shop.rolePermissions)
         val idSet = saleIds.filter { it.isNotBlank() }.toSet()
@@ -1547,20 +1707,28 @@ class DemoErpSandbox {
                 if (red > 0L) c.copy(currentDuePaisa = maxOf(0L, c.currentDuePaisa - red)) else c
             }
 
-            appendAudit(
-                afterStock.copy(
-                    contacts = updatedContacts,
-                    sales = afterStock.sales.filterNot { it.id in idSet },
-                    payments = afterStock.payments.filterNot { it.id in relatedPayIds }
-                ),
-                "DELETE_SALES", "SALES", idSet.first(),
-                "Deleted $actualDeleted sale(s) & cascaded $jeCount journal(s), ${relatedPayIds.size} payment(s), $movCount stock movement(s)"
+            var nextData = afterStock.copy(
+                contacts = updatedContacts,
+                sales = afterStock.sales.filterNot { it.id in idSet },
+                payments = afterStock.payments.filterNot { it.id in relatedPayIds }
             )
+            for (sale in targetSales) {
+                nextData = appendAudit(
+                    nextData, "DELETE_SALE", "SALES", sale.id,
+                    "Deleted sale ${sale.invoiceNumber} (${MoneyUtils.formatBdt(sale.totalPaisa)}) & rolled back $jeCount journal(s), ${relatedPayIds.size} payment(s), $movCount stock mov(s)",
+                    changeType = "DELETED",
+                    entityRef = sale.invoiceNumber,
+                    beforeSnapshot = AuditTrailEngine.saleSnapshot(sale),
+                    afterSnapshot = "DELETED (Cascaded journals, payments & stock rolled back)",
+                    reason = reason
+                )
+            }
+            nextData
         }
         actualDeleted
     }
 
-    fun deletePurchases(purchaseIds: List<String>): Result<Int> = runCatching {
+    fun deletePurchases(purchaseIds: List<String>, reason: String = ""): Result<Int> = runCatching {
         val cur = currentData()
         PermissionGuard.requirePermission(activeRole(), Permission.DELETE_PURCHASES, cur.shop.rolePermissions)
         val idSet = purchaseIds.filter { it.isNotBlank() }.toSet()
@@ -1594,20 +1762,28 @@ class DemoErpSandbox {
                 if (red > 0L) c.copy(currentDuePaisa = maxOf(0L, c.currentDuePaisa - red)) else c
             }
 
-            appendAudit(
-                afterStock.copy(
-                    contacts = updatedContacts,
-                    purchases = afterStock.purchases.filterNot { it.id in idSet },
-                    payments = afterStock.payments.filterNot { it.id in relatedPayIds }
-                ),
-                "DELETE_PURCHASES", "PURCHASE", idSet.first(),
-                "Deleted $actualDeleted purchase(s) & cascaded $jeCount journal(s), ${relatedPayIds.size} payment(s), $movCount stock movement(s)"
+            var nextData = afterStock.copy(
+                contacts = updatedContacts,
+                purchases = afterStock.purchases.filterNot { it.id in idSet },
+                payments = afterStock.payments.filterNot { it.id in relatedPayIds }
             )
+            for (po in targetPurchases) {
+                nextData = appendAudit(
+                    nextData, "DELETE_PURCHASE", "PURCHASE", po.id,
+                    "Deleted purchase ${po.poNumber} (${MoneyUtils.formatBdt(po.totalPaisa)}) & rolled back $jeCount journal(s), ${relatedPayIds.size} payment(s), $movCount stock mov(s)",
+                    changeType = "DELETED",
+                    entityRef = po.poNumber,
+                    beforeSnapshot = AuditTrailEngine.purchaseSnapshot(po),
+                    afterSnapshot = "DELETED (Cascaded journals, payments & stock rolled back)",
+                    reason = reason
+                )
+            }
+            nextData
         }
         actualDeleted
     }
 
-    fun deleteExpenses(expenseIds: List<String>): Result<Int> = runCatching {
+    fun deleteExpenses(expenseIds: List<String>, reason: String = ""): Result<Int> = runCatching {
         val cur = currentData()
         PermissionGuard.requirePermission(activeRole(), Permission.DELETE_EXPENSES, cur.shop.rolePermissions)
         val idSet = expenseIds.filter { it.isNotBlank() }.toSet()
@@ -1626,32 +1802,53 @@ class DemoErpSandbox {
 
             val (afterJournals, jeCount) = rollbackAndRemoveJournals(d, relatedJeIds)
 
-            appendAudit(
-                afterJournals.copy(
-                    expenses = afterJournals.expenses.filterNot { it.id in idSet },
-                    payments = afterJournals.payments.filterNot { it.id in relatedPayIds }
-                ),
-                "DELETE_EXPENSES", "EXPENSES", idSet.first(),
-                "Deleted $actualDeleted expense(s) & rolled back $jeCount journal(s)"
+            var nextData = afterJournals.copy(
+                expenses = afterJournals.expenses.filterNot { it.id in idSet },
+                payments = afterJournals.payments.filterNot { it.id in relatedPayIds }
             )
+            for (exp in targetExpenses) {
+                nextData = appendAudit(
+                    nextData, "DELETE_EXPENSE", "EXPENSES", exp.id,
+                    "Deleted expense ${exp.expenseNumber} (${exp.category}, ${MoneyUtils.formatBdt(exp.amountPaisa)}) & rolled back $jeCount journal(s)",
+                    changeType = "DELETED",
+                    entityRef = exp.expenseNumber,
+                    beforeSnapshot = AuditTrailEngine.expenseSnapshot(exp),
+                    afterSnapshot = "DELETED ($jeCount journal(s) rolled back)",
+                    reason = reason
+                )
+            }
+            nextData
         }
         actualDeleted
     }
 
-    fun deleteJournalEntries(entryIds: List<String>): Result<Int> = runCatching {
+    fun deleteJournalEntries(entryIds: List<String>, reason: String = ""): Result<Int> = runCatching {
         val cur = currentData()
         PermissionGuard.requirePermission(activeRole(), Permission.DELETE_ACCOUNTING, cur.shop.rolePermissions)
         val idSet = entryIds.filter { it.isNotBlank() }.toSet()
         require(idSet.isNotEmpty()) { "Select at least one journal entry to delete." }
         var deletedCount = 0
         updateCurrentData { d ->
-            val (afterJournals, count) = rollbackAndRemoveJournals(d, idSet)
+            val expandedIds = d.journalEntries
+                .filter { it.id in idSet || it.referenceId in idSet || it.reversedByEntryId in idSet }
+                .map { it.id }
+                .toSet() + idSet
+            val targetEntries = d.journalEntries.filter { it.id in expandedIds }
+            val (afterJournals, count) = rollbackAndRemoveJournals(d, expandedIds)
             deletedCount = count
-            appendAudit(
-                afterJournals,
-                "DELETE_JOURNALS", "ACCOUNTING", idSet.first(),
-                "Deleted $count journal entry(ies) with account balance rollback"
-            )
+            var nextData = afterJournals
+            for (je in targetEntries) {
+                nextData = appendAudit(
+                    nextData, "DELETE_JOURNAL", "ACCOUNTING", je.id,
+                    "Deleted journal ${je.entryNumber} (${je.referenceType}, ${MoneyUtils.formatBdt(je.totalDebitPaisa)}) with balance rollback",
+                    changeType = "DELETED",
+                    entityRef = je.entryNumber,
+                    beforeSnapshot = AuditTrailEngine.journalSnapshot(je),
+                    afterSnapshot = "DELETED (Account balances rolled back)",
+                    reason = reason
+                )
+            }
+            nextData
         }
         deletedCount
     }

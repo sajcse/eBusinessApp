@@ -601,4 +601,104 @@ test("Custom accounts, payment methods, UoM, locations, location-wise stock, tra
   await assertSucceeds(userRef.delete());
 });
 
+test("Audit trail logs support structured snapshots/reasons, enforce immutability, and reject invalid fields", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+  const auditCol = aliceDb
+    .collection("users")
+    .doc(ALICE_UID)
+    .collection("shops")
+    .doc(SHOP_A)
+    .collection("audit_logs");
+
+  // 1. Valid structured audit log (modification with before/after snapshot + reason)
+  await assertSucceeds(
+    auditCol.doc("aud_mod_1").set({
+      shopId: SHOP_A,
+      actorUid: ALICE_UID,
+      actorRole: "ACCOUNTANT",
+      action: "RENAME_ACCOUNT",
+      module: "ACCOUNTING",
+      entityId: "acc_1001",
+      summary: "Renamed account 1001 Cash in Hand -> Main Register Cash",
+      changeType: "MODIFIED",
+      entityRef: "1001 • Cash in Hand",
+      beforeSnapshot: "Name: Cash in Hand | Balance: ৳1,28,415.00",
+      afterSnapshot: "Name: Main Register Cash | Balance: ৳1,28,415.00",
+      reason: "Clarified register naming",
+      createdAt: ts,
+    })
+  );
+
+  // 2. Valid structured deletion audit log
+  await assertSucceeds(
+    auditCol.doc("aud_del_1").set({
+      shopId: SHOP_A,
+      actorUid: ALICE_UID,
+      actorRole: "ADMIN",
+      action: "DELETE_JOURNAL",
+      module: "ACCOUNTING",
+      entityId: "je_101",
+      summary: "Deleted journal JE-101 with balance rollback",
+      changeType: "DELETED",
+      entityRef: "JE-101",
+      beforeSnapshot: "POSTED | DR=CR ৳5,000.00 | 1001 Cash DR ৳5,000.00, 3001 Equity CR ৳5,000.00",
+      afterSnapshot: "DELETED (Account balances rolled back)",
+      reason: "Duplicate manual entry",
+      createdAt: ts,
+    })
+  );
+
+  // 3. Audit logs are strictly immutable (update must fail)
+  await assertFails(
+    auditCol.doc("aud_del_1").update({
+      summary: "Tampered audit log",
+    })
+  );
+
+  // 4. Reject invalid changeType enum
+  await assertFails(
+    auditCol.doc("aud_bad_type").set({
+      shopId: SHOP_A,
+      actorUid: ALICE_UID,
+      actorRole: "ADMIN",
+      action: "DELETE_JOURNAL",
+      module: "ACCOUNTING",
+      entityId: "je_102",
+      summary: "Invalid changeType test",
+      changeType: "PURGED",
+      createdAt: ts,
+    })
+  );
+
+  // 5. Reject ghost fields & cross-user reads
+  await assertFails(
+    auditCol.doc("aud_ghost").set({
+      shopId: SHOP_A,
+      actorUid: ALICE_UID,
+      actorRole: "ADMIN",
+      action: "DELETE_JOURNAL",
+      module: "ACCOUNTING",
+      entityId: "je_103",
+      summary: "Ghost field test",
+      extraHack: true,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("shops")
+      .doc(SHOP_A)
+      .collection("audit_logs")
+      .get()
+  );
+
+  // 6. Owner list query succeeds (mirrors observeAuditLogs)
+  await assertSucceeds(auditCol.get());
+});
+
+
 

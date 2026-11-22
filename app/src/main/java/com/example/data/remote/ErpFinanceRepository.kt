@@ -7,6 +7,7 @@ import com.example.data.model.ShopMasterDefaults
 import com.example.domain.AccountType
 import com.example.domain.AccountingEngine
 import com.example.domain.AppLanguage
+import com.example.domain.AuditTrailEngine
 import com.example.domain.ChartOfAccountsDefaults
 import com.example.domain.ExpenseStatus
 import com.example.domain.MoneyUtils
@@ -553,7 +554,85 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         )
                     }
                 }
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "EXPENSE_$action", "EXPENSES", expenseId, "$action on $expNo")
+                val nextStatus = when (action) {
+                    "APPROVE" -> ExpenseStatus.APPROVED.name
+                    "REJECT" -> ExpenseStatus.REJECTED.name
+                    "PAY" -> ExpenseStatus.PAID.name
+                    else -> status
+                }
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "EXPENSE_$action", "EXPENSES", expenseId,
+                    "$action on $expNo (${MoneyUtils.formatBdt(amount)})",
+                    changeType = "MODIFIED",
+                    entityRef = expNo,
+                    beforeSnapshot = "$expNo [$status] | $category | ${MoneyUtils.formatBdt(amount)}",
+                    afterSnapshot = "$expNo [$nextStatus] | $category | ${MoneyUtils.formatBdt(amount)}${if (action == "PAY") " via ${resolved.label}" else ""}"
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Edits editable fields of a non-PAID, non-REJECTED expense and records before/after audit snapshots.
+     */
+    suspend fun updateExpense(
+        shop: Shop,
+        role: UserRole,
+        expenseId: String,
+        description: String,
+        receiptRef: String,
+        paymentMethod: String,
+        reason: String = ""
+    ): Result<Unit> {
+        val path = "shops/${shop.id}/expenses/$expenseId"
+        return try {
+            PermissionGuard.requirePermission(role, Permission.MANAGE_EXPENSES, shop.rolePermissions)
+            val uid = base.requireUserId()
+            val cleanDesc = description.trim().take(250)
+            val cleanRef = receiptRef.trim().take(80)
+            val cleanMethod = if (paymentMethod.equals("UNPAID", ignoreCase = true)) {
+                "UNPAID"
+            } else {
+                shop.resolvePaymentMethod(paymentMethod).code.take(40)
+            }
+            base.db.runTransaction { tx ->
+                val expRef = base.shopSubCol(uid, shop.id, "expenses").document(expenseId)
+                val snap = tx.get(expRef)
+                require(snap.exists()) { "Expense not found." }
+                val status = snap.getString("status") ?: ""
+                require(status != ExpenseStatus.PAID.name && status != ExpenseStatus.REJECTED.name) {
+                    "Paid or rejected expenses cannot be modified."
+                }
+                val expNo = snap.getString("expenseNumber") ?: expenseId
+                val oldDesc = snap.getString("description") ?: ""
+                val oldRef = snap.getString("receiptRef") ?: ""
+                val oldMethod = snap.getString("paymentMethod") ?: "CASH"
+                val amount = snap.getLong("amountPaisa") ?: 0L
+
+                tx.update(
+                    expRef,
+                    mapOf(
+                        "description" to cleanDesc,
+                        "receiptRef" to cleanRef,
+                        "paymentMethod" to cleanMethod,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "UPDATE_EXPENSE", "EXPENSES", expenseId,
+                    "Modified expense $expNo (${MoneyUtils.formatBdt(amount)})",
+                    changeType = "MODIFIED",
+                    entityRef = expNo,
+                    beforeSnapshot = "Method: $oldMethod | Desc: ${oldDesc.ifBlank { "-" }} | Ref: ${oldRef.ifBlank { "-" }}",
+                    afterSnapshot = "Method: $cleanMethod | Desc: ${cleanDesc.ifBlank { "-" }} | Ref: ${cleanRef.ifBlank { "-" }}",
+                    reason = reason.ifBlank { null }
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -590,19 +669,26 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                 )
             )
             val id = "je_man_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val entryNo = "JE-${(now % 100000L).toString().padStart(5, '0')}"
             base.db.runTransaction { tx ->
                 val accts = base.readAccountsInTx(tx, uid, shop.id, setOf(debitAccountCode, creditAccountCode))
                 base.writeJournalAndUpdateAccountsInTx(
                     tx, uid, shop.id, accts, je,
                     entryDocId = id,
-                    entryNumber = "JE-${(now % 100000L).toString().padStart(5, '0')}",
+                    entryNumber = entryNo,
                     referenceType = "MANUAL",
                     referenceId = id,
                     description = description.trim().take(300),
                     dateEpochMs = now,
                     idempotencyKey = id
                 )
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "POST_MANUAL_JOURNAL", "ACCOUNTING", id, description.take(200))
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "POST_MANUAL_JOURNAL", "ACCOUNTING", id,
+                    "Posted $entryNo (${MoneyUtils.formatBdt(amountPaisa)}): ${description.trim().take(180)}",
+                    changeType = "CREATED",
+                    entityRef = entryNo,
+                    afterSnapshot = "$entryNo [POSTED] | DR $debitAccountCode / CR $creditAccountCode ${MoneyUtils.formatBdt(amountPaisa)}"
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -660,7 +746,14 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "REVERSE_JOURNAL", "ACCOUNTING", entry.id, "Reversed ${entry.entryNumber}")
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "REVERSE_JOURNAL", "ACCOUNTING", entry.id,
+                    "Reversed ${entry.entryNumber} (${MoneyUtils.formatBdt(entry.totalDebitPaisa)}) via REV-${entry.entryNumber}",
+                    changeType = "REVERSED",
+                    entityRef = entry.entryNumber,
+                    beforeSnapshot = AuditTrailEngine.journalSnapshot(entry),
+                    afterSnapshot = "${entry.entryNumber} [REVERSED] -> Offset by REV-${entry.entryNumber}"
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1024,7 +1117,13 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "ADD_ACCOUNT", "ACCOUNTING", "acc_$cleanCode", "Added ledger account $cleanCode — ${name.trim()}")
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "ADD_ACCOUNT", "ACCOUNTING", "acc_$cleanCode",
+                    "Added ledger account $cleanCode — ${name.trim()}",
+                    changeType = "CREATED",
+                    entityRef = "$cleanCode • ${name.trim()}",
+                    afterSnapshot = "$cleanCode • ${name.trim()} (${accountType.name}/$safeSubType) | Balance: ৳0.00"
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1035,10 +1134,60 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
         }
     }
 
+    suspend fun renameLedgerAccount(
+        shop: Shop,
+        role: UserRole,
+        accountId: String,
+        newName: String,
+        reason: String = ""
+    ): Result<Unit> {
+        val path = "shops/${shop.id}/accounts/$accountId"
+        return try {
+            PermissionGuard.requirePermission(role, Permission.MANAGE_ACCOUNTING, shop.rolePermissions)
+            val cleanName = newName.trim().take(100)
+            require(cleanName.isNotBlank()) { "Account name is required." }
+            val uid = base.requireUserId()
+
+            base.db.runTransaction { tx ->
+                val acctRef = base.shopSubCol(uid, shop.id, "accounts").document(accountId)
+                val snap = tx.get(acctRef)
+                require(snap.exists()) { "Account not found." }
+                val code = snap.getString("code") ?: accountId
+                val oldName = snap.getString("name") ?: code
+                val balance = snap.getLong("balancePaisa") ?: 0L
+                require(!oldName.equals(cleanName, ignoreCase = false)) { "New name is unchanged." }
+
+                tx.update(
+                    acctRef,
+                    mapOf(
+                        "name" to cleanName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "RENAME_ACCOUNT", "ACCOUNTING", accountId,
+                    "Renamed account $code: '$oldName' -> '$cleanName'",
+                    changeType = "MODIFIED",
+                    entityRef = "$code • $cleanName",
+                    beforeSnapshot = "$code • $oldName | Balance: ${MoneyUtils.formatBdt(balance)}",
+                    afterSnapshot = "$code • $cleanName | Balance: ${MoneyUtils.formatBdt(balance)}",
+                    reason = reason.ifBlank { null }
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteLedgerAccount(
         shop: Shop,
         role: UserRole,
-        accountId: String
+        accountId: String,
+        reason: String = ""
     ): Result<Unit> {
         val path = "shops/${shop.id}/accounts/$accountId"
         return try {
@@ -1077,9 +1226,19 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                 val balance = snap.getLong("balancePaisa") ?: 0L
                 val code = snap.getString("code") ?: accountId
                 val name = snap.getString("name") ?: code
+                val acctType = snap.getString("accountType") ?: ""
+                val subType = snap.getString("subType") ?: ""
                 require(balance == 0L) { "Account '$name' has a non-zero balance (${MoneyUtils.formatBdt(balance)}). Clear balance before removing." }
                 tx.delete(acctRef)
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "DELETE_ACCOUNT", "ACCOUNTING", accountId, "Deleted account $code — $name")
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "DELETE_ACCOUNT", "ACCOUNTING", accountId,
+                    "Deleted ledger account $code — $name",
+                    changeType = "DELETED",
+                    entityRef = "$code • $name",
+                    beforeSnapshot = "$code • $name ($acctType/$subType) | Balance: ${MoneyUtils.formatBdt(balance)}",
+                    afterSnapshot = "DELETED from Chart of Accounts",
+                    reason = reason.ifBlank { null }
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1295,7 +1454,8 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
     suspend fun deleteExpenses(
         shop: Shop,
         role: UserRole,
-        expenseIds: List<String>
+        expenseIds: List<String>,
+        reason: String = ""
     ): Result<Int> {
         val path = "shops/${shop.id}/expenses"
         return try {
@@ -1323,6 +1483,12 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     val acctCodes = base.extractAccountCodesFromJournalSnaps(jeSnaps)
                     val acctSnaps = base.readAccountsInTx(tx, uid, shop.id, acctCodes)
                     val expNo = expSnap.getString("expenseNumber") ?: expId
+                    val expCat = expSnap.getString("category") ?: "Expense"
+                    val expStatus = expSnap.getString("status") ?: ""
+                    val expMethod = expSnap.getString("paymentMethod") ?: ""
+                    val expAmt = expSnap.getLong("amountPaisa") ?: 0L
+                    val expDesc = expSnap.getString("description") ?: ""
+                    val jeRolledBack = jeSnaps.count { it.exists() }
 
                     // --- ALL READS COMPLETE; BEGIN ATOMIC ROLLBACK WRITES ---
                     base.rollbackJournalsAndAccountsInTx(tx, jeSnaps, acctSnaps)
@@ -1332,8 +1498,13 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     tx.delete(expRef)
 
                     base.writeAuditLogInTx(
-                        tx, uid, shop.id, role, "DELETE_EXPENSES", "EXPENSES", expId,
-                        "Deleted expense $expNo & rolled back ${jeSnaps.count { it.exists() }} journal(s)"
+                        tx, uid, shop.id, role, "DELETE_EXPENSE", "EXPENSES", expId,
+                        "Deleted expense $expNo ($expCat, ${MoneyUtils.formatBdt(expAmt)}) & rolled back $jeRolledBack journal(s)",
+                        changeType = "DELETED",
+                        entityRef = expNo,
+                        beforeSnapshot = "$expNo [$expStatus] | $expCat | ${MoneyUtils.formatBdt(expAmt)} ($expMethod) | ${expDesc.ifBlank { "No desc" }}",
+                        afterSnapshot = "DELETED ($jeRolledBack journal(s) rolled back)",
+                        reason = reason.ifBlank { null }
                     )
                 }.await()
                 deletedCount += 1
@@ -1349,12 +1520,14 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
 
     /**
      * Deletes one or more journal entries (and any linked reversal entries) atomically and rolls
-     * back account balances so the Trial Balance remains strictly balanced.
+     * back account balances so the Trial Balance remains strictly balanced, recording an immutable
+     * per-entry audit trail log for every deleted journal entry.
      */
     suspend fun deleteJournalEntries(
         shop: Shop,
         role: UserRole,
-        entryIds: List<String>
+        entryIds: List<String>,
+        reason: String = ""
     ): Result<Int> {
         val path = "shops/${shop.id}/journal_entries"
         return try {
@@ -1365,7 +1538,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
 
             val expandedIds = base.expandJournalIdsWithReversals(uid, shop.id, ids)
 
-            for (chunk in expandedIds.chunked(25)) {
+            for (chunk in expandedIds.chunked(20)) {
                 base.db.runTransaction { tx ->
                     val entrySnaps = chunk.map { id ->
                         tx.get(base.shopSubCol(uid, shop.id, "journal_entries").document(id))
@@ -1374,10 +1547,33 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     val acctSnaps = base.readAccountsInTx(tx, uid, shop.id, affectedCodes)
 
                     base.rollbackJournalsAndAccountsInTx(tx, entrySnaps, acctSnaps)
-                    base.writeAuditLogInTx(
-                        tx, uid, shop.id, role, "DELETE_JOURNALS", "ACCOUNTING", chunk.first(),
-                        "Deleted ${entrySnaps.count { it.exists() }} journal entry(ies) with account balance rollback"
-                    )
+
+                    for (jeSnap in entrySnaps) {
+                        if (!jeSnap.exists()) continue
+                        val entryNo = jeSnap.getString("entryNumber") ?: jeSnap.id
+                        val refType = jeSnap.getString("referenceType") ?: ""
+                        val status = jeSnap.getString("status") ?: "POSTED"
+                        val desc = jeSnap.getString("description") ?: ""
+                        val totalDebit = jeSnap.getLong("totalDebitPaisa") ?: 0L
+                        @Suppress("UNCHECKED_CAST")
+                        val rawLines = (jeSnap.get("lines") as? List<Map<String, Any?>>).orEmpty()
+                        val linesSummary = rawLines.joinToString("; ") { l ->
+                            val code = l["accountCode"] as? String ?: ""
+                            val name = l["accountName"] as? String ?: ""
+                            val dr = (l["debitPaisa"] as? Number)?.toLong() ?: 0L
+                            val cr = (l["creditPaisa"] as? Number)?.toLong() ?: 0L
+                            if (dr > 0L) "$code $name DR ${MoneyUtils.formatBdt(dr)}" else "$code $name CR ${MoneyUtils.formatBdt(cr)}"
+                        }
+                        base.writeAuditLogInTx(
+                            tx, uid, shop.id, role, "DELETE_JOURNAL", "ACCOUNTING", jeSnap.id,
+                            "Deleted journal $entryNo ($refType, ${MoneyUtils.formatBdt(totalDebit)}) with balance rollback",
+                            changeType = "DELETED",
+                            entityRef = entryNo,
+                            beforeSnapshot = "$entryNo [$status] ($refType) | DR=CR ${MoneyUtils.formatBdt(totalDebit)} | $linesSummary | $desc",
+                            afterSnapshot = "DELETED (Account balances rolled back)",
+                            reason = reason.ifBlank { null }
+                        )
+                    }
                 }.await()
             }
             Result.success(ids.size)

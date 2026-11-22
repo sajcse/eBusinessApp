@@ -347,15 +347,15 @@ class ErpViewModel(
             ?: tradeRepo!!.returnSale(s.activeShop, s.activeRole, saleId)
     }
 
-    fun deleteSales(saleIds: List<String>) {
+    fun deleteSales(saleIds: List<String>, reason: String = "") {
         if (saleIds.isEmpty()) return
         viewModelScope.launch {
             val s = _uiState.value
-            val res = demoSandbox?.deleteSales(saleIds)
-                ?: tradeRepo!!.deleteSales(s.activeShop, s.activeRole, saleIds)
+            val res = demoSandbox?.deleteSales(saleIds, reason)
+                ?: tradeRepo!!.deleteSales(s.activeShop, s.activeRole, saleIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count sale transaction(s)")
+                showSnackbar("Deleted $count sale transaction(s) — logged in Audit Trail")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete sales")
             }
@@ -395,15 +395,15 @@ class ErpViewModel(
             ?: tradeRepo!!.processPurchaseAction(s.activeShop, s.activeRole, purchaseId, action, customReceiveQtys)
     }
 
-    fun deletePurchases(purchaseIds: List<String>) {
+    fun deletePurchases(purchaseIds: List<String>, reason: String = "") {
         if (purchaseIds.isEmpty()) return
         viewModelScope.launch {
             val s = _uiState.value
-            val res = demoSandbox?.deletePurchases(purchaseIds)
-                ?: tradeRepo!!.deletePurchases(s.activeShop, s.activeRole, purchaseIds)
+            val res = demoSandbox?.deletePurchases(purchaseIds, reason)
+                ?: tradeRepo!!.deletePurchases(s.activeShop, s.activeRole, purchaseIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count purchase transaction(s)")
+                showSnackbar("Deleted $count purchase transaction(s) — logged in Audit Trail")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete purchases")
             }
@@ -483,15 +483,27 @@ class ErpViewModel(
                 ?: financeRepo!!.advanceExpense(s.activeShop, s.activeRole, expenseId, action, methodCode)
         }
 
-    fun deleteExpenses(expenseIds: List<String>) {
+    fun updateExpense(
+        expenseId: String,
+        description: String,
+        receiptRef: String,
+        paymentMethod: String,
+        reason: String = ""
+    ) = runAction("Expense updated — logged in Audit Trail") {
+        val s = _uiState.value
+        demoSandbox?.updateExpense(expenseId, description, receiptRef, paymentMethod, reason)
+            ?: financeRepo!!.updateExpense(s.activeShop, s.activeRole, expenseId, description, receiptRef, paymentMethod, reason)
+    }
+
+    fun deleteExpenses(expenseIds: List<String>, reason: String = "") {
         if (expenseIds.isEmpty()) return
         viewModelScope.launch {
             val s = _uiState.value
-            val res = demoSandbox?.deleteExpenses(expenseIds)
-                ?: financeRepo!!.deleteExpenses(s.activeShop, s.activeRole, expenseIds)
+            val res = demoSandbox?.deleteExpenses(expenseIds, reason)
+                ?: financeRepo!!.deleteExpenses(s.activeShop, s.activeRole, expenseIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count expense record(s)")
+                showSnackbar("Deleted $count expense record(s) — logged in Audit Trail")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete expenses")
             }
@@ -505,21 +517,21 @@ class ErpViewModel(
                 ?: financeRepo!!.postManualJournal(s.activeShop, s.activeRole, debitCode, creditCode, amountPaisa, description)
         }
 
-    fun reverseJournalEntry(entry: JournalEntry) = runAction("Journal entry reversed") {
+    fun reverseJournalEntry(entry: JournalEntry) = runAction("Journal entry reversed — logged in Audit Trail") {
         val s = _uiState.value
         demoSandbox?.reverseJournalEntry(entry)
             ?: financeRepo!!.reverseJournalEntry(s.activeShop, s.activeRole, entry)
     }
 
-    fun deleteJournalEntries(entryIds: List<String>) {
+    fun deleteJournalEntries(entryIds: List<String>, reason: String = "") {
         if (entryIds.isEmpty()) return
         viewModelScope.launch {
             val s = _uiState.value
-            val res = demoSandbox?.deleteJournalEntries(entryIds)
-                ?: financeRepo!!.deleteJournalEntries(s.activeShop, s.activeRole, entryIds)
+            val res = demoSandbox?.deleteJournalEntries(entryIds, reason)
+                ?: financeRepo!!.deleteJournalEntries(s.activeShop, s.activeRole, entryIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count journal entry(ies)")
+                showSnackbar("Deleted $count journal entry(ies) — logged in Audit Trail")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete journal entries")
             }
@@ -550,10 +562,17 @@ class ErpViewModel(
                 ?: financeRepo!!.addLedgerAccount(s.activeShop, s.activeRole, code, name, accountType, subType)
         }
 
-    fun deleteLedgerAccount(accountId: String) = runAction("Ledger account removed") {
+    fun renameLedgerAccount(accountId: String, newName: String, reason: String = "") =
+        runAction("Ledger account renamed — logged in Audit Trail") {
+            val s = _uiState.value
+            demoSandbox?.renameLedgerAccount(accountId, newName, reason)
+                ?: financeRepo!!.renameLedgerAccount(s.activeShop, s.activeRole, accountId, newName, reason)
+        }
+
+    fun deleteLedgerAccount(accountId: String, reason: String = "") = runAction("Ledger account removed — logged in Audit Trail") {
         val s = _uiState.value
-        demoSandbox?.deleteLedgerAccount(accountId)
-            ?: financeRepo!!.deleteLedgerAccount(s.activeShop, s.activeRole, accountId)
+        demoSandbox?.deleteLedgerAccount(accountId, reason)
+            ?: financeRepo!!.deleteLedgerAccount(s.activeShop, s.activeRole, accountId, reason)
     }
 
     fun addPaymentMethod(label: String, code: String, accountCode: String) =

@@ -15,6 +15,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import androidx.core.content.FileProvider
+import com.example.data.model.AuditLog
 import com.example.data.model.Contact
 import com.example.data.model.ExpenseRecord
 import com.example.data.model.PaymentRecord
@@ -22,6 +23,7 @@ import com.example.data.model.PurchaseRecord
 import com.example.data.model.SaleRecord
 import com.example.data.model.Shop
 import com.example.domain.AppLanguage
+import com.example.domain.AuditTrailEngine
 import com.example.domain.MoneyUtils
 import java.io.File
 import java.io.FileInputStream
@@ -945,6 +947,50 @@ object ExportManager {
             reportTitle = "$roleTitle — ${contact.name}",
             sections = sections
         ).getOrThrow()
+    }
+
+    fun exportAuditTrailPdfAndShare(
+        context: Context,
+        shop: Shop,
+        logs: List<AuditLog>,
+        filterSubtitle: String = "All Accounting Events"
+    ): Result<File> {
+        val summary = AuditTrailEngine.summarize(logs)
+        val headers = listOf("Date/Time", "Type", "Module / Ref", "Role", "Summary & Changes", "Reason")
+        val rows = logs.map { log ->
+            val ts = log.createdAt?.toDate()?.time?.let { MoneyUtils.formatDateTime(it) } ?: "—"
+            val change = AuditTrailEngine.inferChangeType(log).label.uppercase()
+            val modRef = listOf(log.module, log.entityRef).filter { it.isNotBlank() }.joinToString(" • ")
+            val detail = buildString {
+                append(log.summary.ifBlank { AuditTrailEngine.formatActionLabel(log.action) })
+                if (log.beforeSnapshot.isNotBlank()) append(" | Before: ${log.beforeSnapshot.take(90)}")
+                if (log.afterSnapshot.isNotBlank()) append(" | After: ${log.afterSnapshot.take(90)}")
+            }
+            listOf(
+                ts,
+                change,
+                modRef.ifBlank { "ACCOUNTING" },
+                log.actorRole.ifBlank { "USER" },
+                detail,
+                log.reason.ifBlank { "—" }
+            )
+        }
+        return exportReportPdfAndShare(
+            context = context,
+            shopName = shop.shopName,
+            reportTitle = "Accounting Audit Trail",
+            headers = headers,
+            rows = rows,
+            filterSummary = filterSubtitle,
+            summaryMetrics = listOf(
+                "Total Events" to summary.totalEvents.toString(),
+                "Deletions" to summary.deletions.toString(),
+                "Modifications" to summary.modifications.toString(),
+                "Reversals" to summary.reversals.toString()
+            ),
+            columnWeights = listOf(1.2f, 0.85f, 1.3f, 0.8f, 2.75f, 1.3f),
+            landscape = true
+        )
     }
 
     fun exportCsvAndShare(

@@ -253,6 +253,11 @@ service cloud.firestore {
         data.module is string && data.module.size() >= 1 && data.module.size() <= 40 &&
         data.entityId is string && data.entityId.size() <= 128 &&
         data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        (!('changeType' in data) || (data.changeType is string && data.changeType in ['CREATED', 'MODIFIED', 'REVERSED', 'DELETED'])) &&
+        (!('entityRef' in data) || (data.entityRef is string && data.entityRef.size() <= 120)) &&
+        (!('beforeSnapshot' in data) || (data.beforeSnapshot is string && data.beforeSnapshot.size() <= 600)) &&
+        (!('afterSnapshot' in data) || (data.afterSnapshot is string && data.afterSnapshot.size() <= 600)) &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 250)) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -480,7 +485,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(logId) &&
             incoming().keys().hasAll(['shopId', 'actorUid', 'actorRole', 'action', 'module', 'entityId', 'summary', 'createdAt']) &&
-            incoming().keys().hasOnly(['shopId', 'actorUid', 'actorRole', 'action', 'module', 'entityId', 'summary', 'createdAt']) &&
+            incoming().keys().hasOnly(['shopId', 'actorUid', 'actorRole', 'action', 'module', 'entityId', 'summary', 'changeType', 'entityRef', 'beforeSnapshot', 'afterSnapshot', 'reason', 'createdAt']) &&
             isValidAuditLog(incoming(), userId, shopId);
           allow update: if false;
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(logId);
