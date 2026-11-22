@@ -1,12 +1,18 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,26 +27,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,7 +60,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -57,14 +71,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.SaleRecord
 import com.example.data.remote.ErpTradeRepository
 import com.example.data.remote.ExportManager
+import com.example.domain.DashboardPeriod
+import com.example.domain.InventoryReportEngine
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
@@ -80,11 +100,13 @@ import com.example.ui.components.SelectProductForOrderDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.RoyalBlue
 
 @Composable
 fun SalesScreen(
@@ -110,6 +132,7 @@ fun SalesScreen(
     }
 
     var statusFilter by remember { mutableStateOf("ALL") }
+    var monthFilter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
     var showNewSaleDialog by remember { mutableStateOf(false) }
     var initialSaleMode by remember { mutableStateOf("POS") }
@@ -126,7 +149,25 @@ fun SalesScreen(
         selectedSaleIds = emptySet()
     }
 
-    val filteredSales = remember(state.sales, statusFilter, searchQuery) {
+    val monthOptions = remember(state.sales) {
+        InventoryReportEngine.collectMonthOptions(state.sales.map { it.dateEpochMs })
+    }
+    val statusOptions = listOf(
+        "ALL" to "All Sales",
+        "POS" to "Quick POS",
+        "ORDER" to "Sales Orders",
+        "DUE" to "Collect Due",
+        "DRAFT" to "Draft Orders",
+        "CONFIRMED" to "Confirmed",
+        "PARTIAL_DELIVERED" to "Partial Delivered",
+        "DELIVERED" to "Delivered",
+        "INVOICED" to "Invoiced",
+        "RETURNED" to "Returns"
+    )
+    val selectedStatusLabel = statusOptions.firstOrNull { it.first == statusFilter }?.second ?: "All Sales"
+    val hasActiveFilters = statusFilter != "ALL" || monthFilter != "ALL" || searchQuery.isNotBlank()
+
+    val filteredSales = remember(state.sales, statusFilter, monthFilter, searchQuery) {
         state.sales.filter { s ->
             val matchStatus = when (statusFilter) {
                 "ALL" -> true
@@ -135,26 +176,43 @@ fun SalesScreen(
                 "DUE" -> s.duePaisa > 0L && s.status != SaleStatus.RETURNED.name && s.status != SaleStatus.CANCELLED.name
                 else -> s.status == statusFilter
             }
+            val matchMonth = InventoryReportEngine.matchesMonth(s.dateEpochMs, monthFilter)
             val matchSearch = searchQuery.isBlank() ||
                 s.invoiceNumber.contains(searchQuery, ignoreCase = true) ||
                 s.effectiveReference().contains(searchQuery, ignoreCase = true) ||
                 s.saleTypeLabel().contains(searchQuery, ignoreCase = true) ||
                 s.customerName.contains(searchQuery, ignoreCase = true) ||
                 s.locationName.contains(searchQuery, ignoreCase = true)
-            matchStatus && matchSearch
+            matchStatus && matchMonth && matchSearch
         }
+    }
+
+    val todaySales = remember(state.sales) {
+        val (todayStart, todayEnd) = MoneyUtils.dateRangeForPeriod(DashboardPeriod.TODAY)
+        state.sales.filter {
+            it.status != SaleStatus.RETURNED.name &&
+                it.status != SaleStatus.CANCELLED.name &&
+                it.dateEpochMs in todayStart..todayEnd
+        }
+    }
+    val todaySalesPaisa = remember(todaySales) { todaySales.sumOf { it.totalPaisa } }
+    val todayPaidPaisa = remember(todaySales) { todaySales.sumOf { it.paidPaisa } }
+    val todayDuePaisa = remember(todaySales) { todaySales.sumOf { it.duePaisa } }
+    val dueSalesCount = remember(state.sales) {
+        state.sales.count { it.duePaisa > 0L && it.status != SaleStatus.RETURNED.name && it.status != SaleStatus.CANCELLED.name }
     }
 
     Scaffold(
         floatingActionButton = {
             if (!selectionMode) {
-                FloatingActionButton(
+                ExtendedFloatingActionButton(
                     onClick = { initialSaleMode = "POS"; showNewSaleDialog = true },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = "New POS Sale") },
+                    text = { Text("Quick POS", fontWeight = FontWeight.SemiBold) },
                     containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
                     modifier = Modifier.testTag("new_pos_sale_fab")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "New POS Sale")
-                }
+                )
             }
         }
     ) { innerPadding ->
@@ -162,80 +220,241 @@ fun SalesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Quick Action Row: Quick POS vs Sales Order
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = { initialSaleMode = "POS"; showNewSaleDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("quick_pos_button")
+            // 1. Compact Executive Today's Sales Summary Banner + Quick Actions
+            item(key = "sales_banner") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Icon(Icons.Filled.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Quick POS")
-                    }
-                    OutlinedButton(
-                        onClick = { initialSaleMode = "ORDER"; showNewSaleDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("new_sales_order_button")
-                    ) {
-                        Icon(Icons.Filled.Receipt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sales Order")
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Today's Sales",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+                                    Text(
+                                        text = MoneyUtils.formatBdt(todaySalesPaisa, lang),
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${todaySales.size} Orders • Paid: ${MoneyUtils.formatBdt(todayPaidPaisa, lang, compact = true)} • Due: ${MoneyUtils.formatBdt(todayDuePaisa, lang, compact = true)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (dueSalesCount > 0) {
+                                    Surface(
+                                        onClick = { statusFilter = if (statusFilter == "DUE") "ALL" else "DUE" },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (statusFilter == "DUE") AmberWarning else Color.White.copy(alpha = 0.18f),
+                                        modifier = Modifier.testTag("sales_due_pill")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.WarningAmber,
+                                                contentDescription = "Filter Due Sales",
+                                                tint = if (statusFilter == "DUE") Color(0xFF1E293B) else Color(0xFFFDE68A),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "$dueSalesCount Due",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (statusFilter == "DUE") Color(0xFF1E293B) else Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = { initialSaleMode = "POS"; showNewSaleDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    modifier = Modifier.weight(1f).height(40.dp).testTag("quick_pos_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.PointOfSale, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Quick POS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = RoyalBlue)
+                                    }
+                                }
+                                Surface(
+                                    onClick = { initialSaleMode = "ORDER"; showNewSaleDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                    modifier = Modifier.weight(1f).height(40.dp).testTag("new_sales_order_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.Receipt, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Sales Order", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            item {
+            // 2. Single-line Search Input with Clear Button
+            item(key = "sales_search") {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search invoice #, reference, sale type, customer...") },
+                    placeholder = {
+                        Text(
+                            "Search invoice #, ref, customer...",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search sales") },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("sales_search_input")
                 )
             }
 
-            // Filter Chips (including Sale Type & Status) + Multi-Select Toggle
-            item {
+            // 3. Compact 1-Line Filter Row: Type/Status + Month
+            item(key = "sales_filters_row") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReportFilterDropdown(
+                        label = "Type / Status",
+                        selectedValue = selectedStatusLabel,
+                        icon = Icons.Filled.FilterList,
+                        options = statusOptions,
+                        selectedKey = statusFilter,
+                        isActive = statusFilter != "ALL",
+                        onSelect = { statusFilter = it },
+                        testTag = "sales_status_filter",
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReportFilterDropdown(
+                        label = "Month",
+                        selectedValue = if (monthFilter == "ALL") "All Months" else InventoryReportEngine.formatMonthLabel(monthFilter),
+                        icon = Icons.Filled.CalendarMonth,
+                        options = monthOptions,
+                        selectedKey = monthFilter,
+                        isActive = monthFilter != "ALL",
+                        onSelect = { monthFilter = it },
+                        testTag = "sales_month_filter",
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // 4. Compact List Header: Count + Reset + Multi-Select Toggle
+            item(key = "sales_list_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            "ALL" to "All",
-                            "POS" to "Quick POS",
-                            "ORDER" to "Sales Order",
-                            "DUE" to "Collect Due",
-                            "PARTIAL_DELIVERED" to "Partial Del.",
-                            "INVOICED" to "Invoiced",
-                            "DRAFT" to "Draft Orders",
-                            "RETURNED" to "Returns"
-                        ).forEach { (key, label) ->
-                            FilterChip(selected = statusFilter == key, onClick = { statusFilter = key }, label = { Text(label) })
+                        Text("Sales", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${filteredSales.size} of ${state.sales.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    if (canDeleteSales && filteredSales.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                selectionMode = !selectionMode
-                                if (!selectionMode) selectedSaleIds = emptySet()
-                            },
-                            modifier = Modifier.testTag("sales_select_mode_button")
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.CheckBox, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (selectionMode) "Done" else "Select")
+                            if (hasActiveFilters) {
+                                TextButton(
+                                    onClick = {
+                                        statusFilter = "ALL"
+                                        monthFilter = "ALL"
+                                        searchQuery = ""
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("sales_reset_filters")
+                                ) {
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (canDeleteSales && filteredSales.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        selectionMode = !selectionMode
+                                        if (!selectionMode) selectedSaleIds = emptySet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("sales_select_mode_button")
+                                ) {
+                                    Icon(Icons.Filled.CheckBox, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (selectionMode) "Done" else "Select", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                 }
@@ -243,7 +462,7 @@ fun SalesScreen(
 
             // Bulk Selection Action Bar
             if (selectionMode) {
-                item {
+                item(key = "sales_bulk_bar") {
                     Surface(
                         color = CrimsonAlert.copy(alpha = 0.1f),
                         shape = RoundedCornerShape(12.dp),
@@ -283,24 +502,29 @@ fun SalesScreen(
             }
 
             if (filteredSales.isEmpty()) {
-                item {
+                item(key = "sales_empty") {
                     EmptyStateCard(
                         icon = Icons.Filled.PointOfSale,
-                        title = "No sales recorded",
-                        subtitle = "Tap Quick POS to auto-deliver & invoice up to Collect Due, or Sales Order for step-by-step approval."
+                        title = "No sales found",
+                        subtitle = "Tap Quick POS or Sales Order above, or reset your active filters."
                     )
                 }
             } else {
                 items(filteredSales, key = { it.id }) { sale ->
                     val isChecked = sale.id in selectedSaleIds
                     val isPos = sale.saleMode.equals("POS", ignoreCase = true)
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                            else MaterialTheme.colorScheme.surface
-                        ),
-                        border = CardDefaults.outlinedCardBorder(),
-                        shape = RoundedCornerShape(16.dp),
+                    val accentColor = when {
+                        sale.status == SaleStatus.RETURNED.name || sale.status == SaleStatus.CANCELLED.name -> CrimsonAlert
+                        sale.duePaisa > 0L && sale.status == SaleStatus.INVOICED.name -> AmberWarning
+                        else -> statusColorFor(sale.status)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                        else MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        shadowElevation = 1.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth().clickable {
                             if (selectionMode) {
                                 selectedSaleIds = if (isChecked) selectedSaleIds - sale.id else selectedSaleIds + sale.id
@@ -309,145 +533,288 @@ fun SalesScreen(
                             }
                         }
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                if (selectionMode) {
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = { checked ->
-                                            selectedSaleIds = if (checked) selectedSaleIds + sale.id else selectedSaleIds - sale.id
-                                        }
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text("${sale.invoiceNumber} • ${sale.customerName}", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "Ref: ${sale.effectiveReference()} • ${sale.locationName.ifBlank { "Main Store" }}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        "${MoneyUtils.formatDateTime(sale.dateEpochMs)} • Payment: ${sale.paymentMethod}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    StatusPill(sale.status.replace("_", " "), statusColorFor(sale.status))
-                                    if (!selectionMode && canDeleteSales) {
-                                        IconButton(
-                                            onClick = { pendingDeleteIds = listOf(sale.id) },
-                                            modifier = Modifier.size(36.dp).testTag("delete_sale_${sale.id}")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                        ) {
+                            // Left color-coded status accent bar
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(accentColor)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                // Header Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    if (selectionMode) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedSaleIds = if (checked) selectedSaleIds + sale.id else selectedSaleIds - sale.id
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${sale.invoiceNumber} • ${sale.customerName}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${MoneyUtils.formatDateTime(sale.dateEpochMs)} • ${sale.locationName.ifBlank { "Main Store" }} • ${sale.paymentMethod}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete Sale", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                            Surface(
+                                                color = (if (isPos) CobaltBlue else IndigoAccent).copy(alpha = 0.12f),
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = sale.saleTypeLabel(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isPos) CobaltBlue else IndigoAccent,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "Ref: ${sale.effectiveReference()}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            StatusPill(sale.status.replace("_", " "), statusColorFor(sale.status))
+                                            if (!selectionMode && canDeleteSales) {
+                                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                                    IconButton(
+                                                        onClick = { pendingDeleteIds = listOf(sale.id) },
+                                                        modifier = Modifier.size(30.dp).testTag("delete_sale_${sale.id}")
+                                                    ) {
+                                                        Icon(Icons.Filled.Delete, contentDescription = "Delete Sale", tint = CrimsonAlert, modifier = Modifier.size(17.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (sale.status == SaleStatus.INVOICED.name && sale.duePaisa > 0L) {
+                                            Text(
+                                                text = "Due Pending",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CrimsonAlert
+                                            )
                                         }
                                     }
                                 }
-                            }
 
-                            // Explicit Sale Type indicator field on every order/sale card
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                StatusPill(
-                                    text = "Type: ${sale.saleTypeLabel()}",
-                                    color = if (isPos) CobaltBlue else IndigoAccent
-                                )
-                                if (sale.status == SaleStatus.INVOICED.name && sale.duePaisa > 0L) {
-                                    StatusPill(
-                                        text = "Awaiting Collect Due",
-                                        color = CrimsonAlert
-                                    )
+                                // Per-product delivery progress on Sales Orders (compact)
+                                if (!isPos && sale.lines.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        sale.lines.forEach { line ->
+                                            val delQty = line.effectiveDeliveredQty(sale.delivered)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(
+                                                    text = line.productName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Text(
+                                                    text = "Del $delQty/${line.quantity} @ ${MoneyUtils.formatBdt(line.unitPricePaisa, lang)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                                    color = if (delQty >= line.quantity) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
 
-                            // Per-product delivery progress on Sales Orders
-                            if (!isPos && sale.lines.isNotEmpty()) {
-                                sale.lines.forEach { line ->
-                                    val delQty = line.effectiveDeliveredQty(sale.delivered)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(line.productName, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                        Text(
-                                            "Del $delQty/${line.quantity} @ ${MoneyUtils.formatBdt(line.unitPricePaisa, lang)}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                            color = if (delQty >= line.quantity) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                // Structured 3-Column Financial Totals Strip
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Min)
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TradeMetricCell(
+                                            label = "Total",
+                                            value = MoneyUtils.formatBdt(sale.totalPaisa, lang),
+                                            valueColor = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        VerticalDivider(
+                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                        TradeMetricCell(
+                                            label = "Paid",
+                                            value = MoneyUtils.formatBdt(sale.paidPaisa, lang),
+                                            valueColor = EmeraldSuccess,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        VerticalDivider(
+                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                        val dueDisplay = if (sale.status == SaleStatus.RETURNED.name) 0L else sale.duePaisa
+                                        TradeMetricCell(
+                                            label = "Due",
+                                            value = MoneyUtils.formatBdt(dueDisplay, lang),
+                                            valueColor = if (dueDisplay > 0L) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
-                            }
 
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(
-                                    "Total: ${MoneyUtils.formatBdt(sale.totalPaisa, lang)}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily)
-                                )
-                                Text(
-                                    "Paid: ${MoneyUtils.formatBdt(sale.paidPaisa, lang)}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                                    color = EmeraldSuccess
-                                )
-                                if (sale.duePaisa > 0L && sale.status != SaleStatus.RETURNED.name) {
-                                    Text(
-                                        "Due: ${MoneyUtils.formatBdt(sale.duePaisa, lang)}",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
-                                        color = CrimsonAlert
-                                    )
-                                }
-                            }
-
-                            if (!selectionMode) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    when (sale.status) {
-                                        SaleStatus.DRAFT.name -> {
-                                            Button(onClick = { onAdvanceOrder(sale.id, "CONFIRM", emptyMap()) }) { Text("Confirm Order") }
-                                            OutlinedButton(onClick = { onAdvanceOrder(sale.id, "CANCEL", emptyMap()) }) { Text("Cancel") }
-                                        }
-                                        SaleStatus.CONFIRMED.name -> {
-                                            Button(onClick = { onAdvanceOrder(sale.id, "DELIVER", emptyMap()) }) { Text("Deliver All") }
+                                // Compact Action Row (zero wasted vertical space, always-visible PDF)
+                                if (!selectionMode) {
+                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val compactPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                            val btnShape = RoundedCornerShape(9.dp)
+                                            when (sale.status) {
+                                                SaleStatus.DRAFT.name -> {
+                                                    Button(
+                                                        onClick = { onAdvanceOrder(sale.id, "CONFIRM", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Confirm Order", style = MaterialTheme.typography.labelMedium) }
+                                                    OutlinedButton(
+                                                        onClick = { onAdvanceOrder(sale.id, "CANCEL", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Cancel", style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                SaleStatus.CONFIRMED.name -> {
+                                                    Button(
+                                                        onClick = { onAdvanceOrder(sale.id, "DELIVER", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Deliver All", style = MaterialTheme.typography.labelMedium) }
+                                                    OutlinedButton(
+                                                        onClick = { partialDeliverSale = sale },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp).testTag("partial_delivery_${sale.id}")
+                                                    ) { Text("Partial Delivery", style = MaterialTheme.typography.labelMedium) }
+                                                    OutlinedButton(
+                                                        onClick = { onAdvanceOrder(sale.id, "CANCEL", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Cancel", style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                SaleStatus.PARTIAL_DELIVERED.name -> {
+                                                    Button(
+                                                        onClick = { onAdvanceOrder(sale.id, "DELIVER", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Deliver Remaining", style = MaterialTheme.typography.labelMedium) }
+                                                    OutlinedButton(
+                                                        onClick = { partialDeliverSale = sale },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp).testTag("partial_delivery_${sale.id}")
+                                                    ) { Text("Partial Delivery", style = MaterialTheme.typography.labelMedium) }
+                                                    TextButton(
+                                                        onClick = { onReturnSale(sale.id) },
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                SaleStatus.DELIVERED.name -> {
+                                                    Button(
+                                                        onClick = { onAdvanceOrder(sale.id, "INVOICE", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Post Invoice", style = MaterialTheme.typography.labelMedium) }
+                                                    TextButton(
+                                                        onClick = { onReturnSale(sale.id) },
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                SaleStatus.INVOICED.name -> {
+                                                    if (sale.duePaisa > 0L) {
+                                                        Button(
+                                                            onClick = { collectDueSale = sale },
+                                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                                            shape = btnShape,
+                                                            contentPadding = compactPadding,
+                                                            modifier = Modifier.height(32.dp).testTag("collect_due_${sale.id}")
+                                                        ) { Text("Collect Due", style = MaterialTheme.typography.labelMedium) }
+                                                    }
+                                                    TextButton(
+                                                        onClick = { onReturnSale(sale.id) },
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                            }
+                                            // Always-visible PDF button from DRAFT onwards
                                             OutlinedButton(
-                                                onClick = { partialDeliverSale = sale },
-                                                modifier = Modifier.testTag("partial_delivery_${sale.id}")
-                                            ) { Text("Partial Delivery") }
-                                            OutlinedButton(onClick = { onAdvanceOrder(sale.id, "CANCEL", emptyMap()) }) { Text("Cancel") }
-                                        }
-                                        SaleStatus.PARTIAL_DELIVERED.name -> {
-                                            Button(onClick = { onAdvanceOrder(sale.id, "DELIVER", emptyMap()) }) { Text("Deliver Remaining") }
-                                            OutlinedButton(
-                                                onClick = { partialDeliverSale = sale },
-                                                modifier = Modifier.testTag("partial_delivery_${sale.id}")
-                                            ) { Text("Partial Delivery") }
-                                            TextButton(onClick = { onReturnSale(sale.id) }) {
-                                                Text("Return", color = CrimsonAlert)
-                                            }
-                                        }
-                                        SaleStatus.DELIVERED.name -> {
-                                            Button(onClick = { onAdvanceOrder(sale.id, "INVOICE", emptyMap()) }) { Text("Post Invoice") }
-                                            TextButton(onClick = { onReturnSale(sale.id) }) {
-                                                Text("Return", color = CrimsonAlert)
-                                            }
-                                        }
-                                        SaleStatus.INVOICED.name -> {
-                                            if (sale.duePaisa > 0L) {
-                                                Button(
-                                                    onClick = { collectDueSale = sale },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
-                                                    modifier = Modifier.testTag("collect_due_${sale.id}")
-                                                ) { Text("Collect Due") }
-                                            }
-                                            OutlinedButton(onClick = {
-                                                ExportManager.exportInvoicePdfAndShare(context, state.activeShop, sale, lang)
-                                            }) {
-                                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                onClick = {
+                                                    ExportManager.exportInvoicePdfAndShare(context, state.activeShop, sale, lang).onFailure { err ->
+                                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                shape = btnShape,
+                                                contentPadding = compactPadding,
+                                                modifier = Modifier.height(32.dp).testTag("pdf_sale_${sale.id}")
+                                            ) {
+                                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("PDF")
-                                            }
-                                            TextButton(onClick = { onReturnSale(sale.id) }) {
-                                                Text("Return", color = CrimsonAlert)
+                                                Text("PDF", style = MaterialTheme.typography.labelMedium)
                                             }
                                         }
                                     }
@@ -457,7 +824,7 @@ fun SalesScreen(
                     }
                 }
             }
-            item { Spacer(Modifier.height(72.dp)) }
+            item { Spacer(Modifier.height(88.dp)) }
         }
     }
 
@@ -573,8 +940,14 @@ fun SalesScreen(
                         ) { Text("Collect Due") }
                     }
                     Button(onClick = {
-                        ExportManager.exportInvoicePdfAndShare(context, state.activeShop, activePreview, lang)
-                    }) { Text("PDF") }
+                        ExportManager.exportInvoicePdfAndShare(context, state.activeShop, activePreview, lang).onFailure { err ->
+                            Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF")
+                    }
                 }
             },
             dismissButton = { TextButton(onClick = { previewSale = null }) { Text("Close") } }
@@ -1014,3 +1387,36 @@ private fun NewSalePosDialog(
         )
     }
 }
+
+@Composable
+internal fun TradeMetricCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = MonoFontFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

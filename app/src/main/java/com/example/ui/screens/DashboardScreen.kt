@@ -25,23 +25,20 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,12 +67,10 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.TealAccent
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     state: ErpUiState,
     onSelectPeriod: (DashboardPeriod) -> Unit,
-    onRefresh: () -> Unit,
     onOpenSales: () -> Unit,
     onOpenPurchases: () -> Unit,
     onOpenInventory: (lowStockOnly: Boolean) -> Unit,
@@ -87,18 +82,13 @@ fun DashboardScreen(
     val lang = state.language
     val kpi = state.kpis
 
-    PullToRefreshBox(
-        isRefreshing = state.refreshing,
-        onRefresh = onRefresh,
-        modifier = Modifier.fillMaxSize()
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("dashboard_list"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("dashboard_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
             // 1. Executive Shop Banner
             item {
                 Card(
@@ -132,23 +122,30 @@ fun DashboardScreen(
                                         color = Color.White.copy(alpha = 0.82f)
                                     )
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = Color.White.copy(alpha = 0.18f)
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    modifier = Modifier.padding(start = 8.dp).testTag("dashboard_user_role_badge")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
-                                        Text(
-                                            text = state.activeRole.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        Icon(
+                                            imageVector = Icons.Filled.Person,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
                                         )
-                                    }
-                                    IconButton(
-                                        onClick = onRefresh,
-                                        modifier = Modifier.testTag("dashboard_refresh_button")
-                                    ) {
-                                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh Dashboard", tint = Color.White)
+                                        Text(
+                                            text = state.userNameWithRole,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -514,7 +511,6 @@ fun DashboardScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(72.dp)) }
-        }
+        item { Spacer(Modifier.height(72.dp)) }
     }
 }

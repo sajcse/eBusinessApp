@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -160,6 +162,7 @@ private data class NavTab(
     val unselectedIcon: ImageVector
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuthenticatedErpShell(
     currentUserId: String,
@@ -324,7 +327,11 @@ private fun AuthenticatedErpShell(
                             }
                         }
 
-                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        PullToRefreshBox(
+                            isRefreshing = state.refreshing,
+                            onRefresh = viewModel::refreshWorkspace,
+                            modifier = Modifier.weight(1f).fillMaxSize().testTag("app_pull_to_refresh")
+                        ) {
                             if (state.loading) {
                                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                             } else if (activeMoreSubRoute != null) {
@@ -418,7 +425,6 @@ private fun AuthenticatedErpShell(
                                     0 -> DashboardScreen(
                                         state = state,
                                         onSelectPeriod = { viewModel.selectPeriod(it) },
-                                        onRefresh = viewModel::refreshWorkspace,
                                         onOpenSales = { selectedTab = 1 },
                                         onOpenPurchases = { selectedTab = 2 },
                                         onOpenInventory = { lowOnly ->

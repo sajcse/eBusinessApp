@@ -1,12 +1,18 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,23 +27,31 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,7 +59,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -54,12 +70,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.PurchaseRecord
 import com.example.data.remote.ErpTradeRepository
+import com.example.data.remote.ExportManager
+import com.example.domain.DashboardPeriod
+import com.example.domain.InventoryReportEngine
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
@@ -75,9 +99,12 @@ import com.example.ui.components.SelectProductForOrderDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
+import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.RoyalBlue
 
 @Composable
 fun PurchaseScreen(
@@ -92,6 +119,7 @@ fun PurchaseScreen(
     onDeletePurchases: (List<String>) -> Unit,
     onQuickCreateVendor: (name: String, mobile: String, address: String) -> Unit = { _, _, _ -> }
 ) {
+    val context = LocalContext.current
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val canDeletePurchases = remember(state.activeRole, state.activeShop.rolePermissions) {
@@ -99,7 +127,10 @@ fun PurchaseScreen(
     }
 
     var statusFilter by remember { mutableStateOf("ALL") }
+    var monthFilter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
     var showCreatePo by remember { mutableStateOf(false) }
+    var previewPurchase by remember { mutableStateOf<PurchaseRecord?>(null) }
     var payingPurchase by remember { mutableStateOf<PurchaseRecord?>(null) }
     var partialReceivePo by remember { mutableStateOf<PurchaseRecord?>(null) }
 
@@ -112,26 +143,65 @@ fun PurchaseScreen(
         selectedPurchaseIds = emptySet()
     }
 
-    val filtered = remember(state.purchases, statusFilter) {
+    val monthOptions = remember(state.purchases) {
+        InventoryReportEngine.collectMonthOptions(state.purchases.map { it.dateEpochMs })
+    }
+    val statusOptions = listOf(
+        "ALL" to "All Orders",
+        "UNPAID" to "Unpaid Bills",
+        "DRAFT" to "Draft",
+        "CONFIRMED" to "Confirmed",
+        "PARTIAL_RECEIVED" to "Partial Received",
+        "RECEIVED" to "Received",
+        "BILLED" to "Billed",
+        "RETURNED" to "Returned"
+    )
+    val selectedStatusLabel = statusOptions.firstOrNull { it.first == statusFilter }?.second ?: "All Orders"
+    val hasActiveFilters = statusFilter != "ALL" || monthFilter != "ALL" || searchQuery.isNotBlank()
+
+    val filtered = remember(state.purchases, statusFilter, monthFilter, searchQuery) {
         state.purchases.filter { p ->
-            when (statusFilter) {
+            val matchStatus = when (statusFilter) {
                 "ALL" -> true
                 "UNPAID" -> p.billed && p.duePaisa > 0L && p.status != PurchaseStatus.RETURNED.name
                 else -> p.status == statusFilter
             }
+            val matchMonth = InventoryReportEngine.matchesMonth(p.dateEpochMs, monthFilter)
+            val matchSearch = searchQuery.isBlank() ||
+                p.poNumber.contains(searchQuery, ignoreCase = true) ||
+                p.vendorName.contains(searchQuery, ignoreCase = true) ||
+                p.locationName.contains(searchQuery, ignoreCase = true) ||
+                p.lines.any { it.productName.contains(searchQuery, ignoreCase = true) }
+            matchStatus && matchMonth && matchSearch
         }
+    }
+
+    val todayPurchases = remember(state.purchases) {
+        val (todayStart, todayEnd) = MoneyUtils.dateRangeForPeriod(DashboardPeriod.TODAY)
+        state.purchases.filter {
+            it.status != PurchaseStatus.RETURNED.name &&
+                it.status != PurchaseStatus.CANCELLED.name &&
+                it.dateEpochMs in todayStart..todayEnd
+        }
+    }
+    val todayPurchasePaisa = remember(todayPurchases) { todayPurchases.sumOf { it.totalPaisa } }
+    val todayPaidPaisa = remember(todayPurchases) { todayPurchases.sumOf { it.paidPaisa } }
+    val todayDuePaisa = remember(todayPurchases) { todayPurchases.sumOf { it.duePaisa } }
+    val unpaidCount = remember(state.purchases) {
+        state.purchases.count { it.billed && it.duePaisa > 0L && it.status != PurchaseStatus.RETURNED.name }
     }
 
     Scaffold(
         floatingActionButton = {
             if (!selectionMode) {
-                FloatingActionButton(
+                ExtendedFloatingActionButton(
                     onClick = { showCreatePo = true },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = "Create Purchase Order") },
+                    text = { Text("New PO", fontWeight = FontWeight.SemiBold) },
                     containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
                     modifier = Modifier.testTag("new_po_fab")
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Create Purchase Order")
-                }
+                )
             }
         }
     ) { innerPadding ->
@@ -139,80 +209,265 @@ fun PurchaseScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    shape = RoundedCornerShape(18.dp),
+            // 1. Compact Executive Today's Purchase Summary Banner
+            item(key = "purchase_banner") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Vendor Payables Balance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                            Text(
-                                text = MoneyUtils.formatBdt(state.kpis.vendorPayablesPaisa, lang),
-                                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                text = "${state.purchases.size} Purchase Orders • ${state.vendors.size} Vendors",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                        Button(onClick = { showCreatePo = true }, modifier = Modifier.testTag("create_po_button")) {
-                            Text("New PO")
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Today's Purchases",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+                                    Text(
+                                        text = MoneyUtils.formatBdt(todayPurchasePaisa, lang),
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${todayPurchases.size} POs • Paid: ${MoneyUtils.formatBdt(todayPaidPaisa, lang, compact = true)} • Due: ${MoneyUtils.formatBdt(todayDuePaisa, lang, compact = true)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (unpaidCount > 0) {
+                                    Surface(
+                                        onClick = { statusFilter = if (statusFilter == "UNPAID") "ALL" else "UNPAID" },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (statusFilter == "UNPAID") AmberWarning else Color.White.copy(alpha = 0.18f),
+                                        modifier = Modifier.testTag("purchase_unpaid_pill")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.WarningAmber,
+                                                contentDescription = "Filter Unpaid POs",
+                                                tint = if (statusFilter == "UNPAID") Color(0xFF1E293B) else Color(0xFFFDE68A),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "$unpaidCount Unpaid",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (statusFilter == "UNPAID") Color(0xFF1E293B) else Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = { showCreatePo = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .testTag("create_po_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            "New PO",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = RoyalBlue,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { statusFilter = if (statusFilter == "UNPAID") "ALL" else "UNPAID" },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                        .testTag("purchase_payables_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Payable: ${MoneyUtils.formatBdt(state.kpis.vendorPayablesPaisa, lang, compact = true)}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            item {
+            // 2. Single-line Search Input (PO #, Vendor, Location, Product)
+            item(key = "purchase_search") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            "Search PO #, vendor, location, item...",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search purchases") },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("purchase_search_input")
+                )
+            }
+
+            // 3. Compact 1-Line Filter Row: Status + Month
+            item(key = "purchase_filters_row") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ReportFilterDropdown(
+                        label = "Status",
+                        selectedValue = selectedStatusLabel,
+                        icon = Icons.Filled.FilterList,
+                        options = statusOptions,
+                        selectedKey = statusFilter,
+                        isActive = statusFilter != "ALL",
+                        onSelect = { statusFilter = it },
+                        testTag = "purchase_status_filter",
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ReportFilterDropdown(
+                        label = "Month",
+                        selectedValue = if (monthFilter == "ALL") "All Months" else InventoryReportEngine.formatMonthLabel(monthFilter),
+                        icon = Icons.Filled.CalendarMonth,
+                        options = monthOptions,
+                        selectedKey = monthFilter,
+                        isActive = monthFilter != "ALL",
+                        onSelect = { monthFilter = it },
+                        testTag = "purchase_month_filter",
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // 4. Compact List Header: Count + Reset + Multi-Select Toggle
+            item(key = "purchase_list_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            "ALL" to "All",
-                            "DRAFT" to "Draft",
-                            "CONFIRMED" to "Confirmed",
-                            "PARTIAL_RECEIVED" to "Partial Rec.",
-                            "RECEIVED" to "Received",
-                            "BILLED" to "Billed",
-                            "UNPAID" to "Unpaid"
-                        ).forEach { (k, label) ->
-                            FilterChip(selected = statusFilter == k, onClick = { statusFilter = k }, label = { Text(label) })
+                        Text("Purchase Orders", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${filtered.size} of ${state.purchases.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
-                    if (canDeletePurchases && filtered.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                selectionMode = !selectionMode
-                                if (!selectionMode) selectedPurchaseIds = emptySet()
-                            },
-                            modifier = Modifier.testTag("purchases_select_mode_button")
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.CheckBox, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (selectionMode) "Done" else "Select")
+                            if (hasActiveFilters) {
+                                TextButton(
+                                    onClick = {
+                                        statusFilter = "ALL"
+                                        monthFilter = "ALL"
+                                        searchQuery = ""
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("purchase_reset_filters")
+                                ) {
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (canDeletePurchases && filtered.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        selectionMode = !selectionMode
+                                        if (!selectionMode) selectedPurchaseIds = emptySet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("purchases_select_mode_button")
+                                ) {
+                                    Icon(Icons.Filled.CheckBox, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (selectionMode) "Done" else "Select", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                 }
             }
 
             if (selectionMode) {
-                item {
+                item(key = "purchase_bulk_bar") {
                     Surface(
                         color = CrimsonAlert.copy(alpha = 0.1f),
                         shape = RoundedCornerShape(12.dp),
@@ -248,103 +503,260 @@ fun PurchaseScreen(
             }
 
             if (filtered.isEmpty()) {
-                item {
+                item(key = "purchase_empty") {
                     EmptyStateCard(
                         icon = Icons.Filled.ShoppingCart,
-                        title = "No purchase orders yet",
-                        subtitle = "Create a Purchase Order, confirm it, validate goods receipt into your location to update WAC stock, then post Vendor Bill."
+                        title = "No purchase orders found",
+                        subtitle = "Tap + New PO to create a purchase order or reset your active filters."
                     )
                 }
             } else {
                 items(filtered, key = { it.id }) { po ->
                     val isChecked = po.id in selectedPurchaseIds
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                            else MaterialTheme.colorScheme.surface
-                        ),
-                        border = CardDefaults.outlinedCardBorder(),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = selectionMode) {
-                            selectedPurchaseIds = if (isChecked) selectedPurchaseIds - po.id else selectedPurchaseIds + po.id
+                    val accentColor = when {
+                        po.status == PurchaseStatus.RETURNED.name || po.status == PurchaseStatus.CANCELLED.name -> CrimsonAlert
+                        po.duePaisa > 0L && po.billed -> AmberWarning
+                        else -> statusColorFor(po.status)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                        else MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        shadowElevation = 1.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            if (selectionMode) {
+                                selectedPurchaseIds = if (isChecked) selectedPurchaseIds - po.id else selectedPurchaseIds + po.id
+                            } else {
+                                previewPurchase = po
+                            }
                         }
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                if (selectionMode) {
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = { checked ->
-                                            selectedPurchaseIds = if (checked) selectedPurchaseIds + po.id else selectedPurchaseIds - po.id
-                                        }
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text("${po.poNumber} • ${po.vendorName}", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "${MoneyUtils.formatDateTime(po.dateEpochMs)} • ${po.locationName.ifBlank { "Main Store" }} • ${po.lines.size} items",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    StatusPill(po.status.replace("_", " "), statusColorFor(po.status))
-                                    if (!selectionMode && canDeletePurchases) {
-                                        IconButton(
-                                            onClick = { pendingDeleteIds = listOf(po.id) },
-                                            modifier = Modifier.size(36.dp).testTag("delete_purchase_${po.id}")
-                                        ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Delete Purchase", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                        ) {
+                            // Left color-coded status accent bar
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(accentColor)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                // Header Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    if (selectionMode) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedPurchaseIds = if (checked) selectedPurchaseIds + po.id else selectedPurchaseIds - po.id
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "${po.poNumber} • ${po.vendorName}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${MoneyUtils.formatDateTime(po.dateEpochMs)} • ${po.locationName.ifBlank { "Main Store" }} • ${po.lines.size} ${if (po.lines.size == 1) "item" else "items"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        StatusPill(po.status.replace("_", " "), statusColorFor(po.status))
+                                        if (!selectionMode && canDeletePurchases) {
+                                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                                IconButton(
+                                                    onClick = { pendingDeleteIds = listOf(po.id) },
+                                                    modifier = Modifier.size(30.dp).testTag("delete_purchase_${po.id}")
+                                                ) {
+                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete Purchase", tint = CrimsonAlert, modifier = Modifier.size(17.dp))
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                            }
-                            po.lines.forEach { l ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(l.productName, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    Text(
-                                        "Rec ${l.receivedQty}/${l.orderedQty} @ ${MoneyUtils.formatBdt(l.unitPricePaisa, lang)}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        color = if (l.receivedQty >= l.orderedQty) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Total: ${MoneyUtils.formatBdt(po.totalPaisa, lang)}", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily))
-                                Text("Paid: ${MoneyUtils.formatBdt(po.paidPaisa, lang)}", style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily), color = EmeraldSuccess)
-                                if (po.duePaisa > 0L && po.status != PurchaseStatus.RETURNED.name) {
-                                    Text("Due: ${MoneyUtils.formatBdt(po.duePaisa, lang)}", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily), color = CrimsonAlert)
-                                }
-                            }
 
-                            if (!selectionMode) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                // Compact Receipt Progress Rows
+                                if (po.lines.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        po.lines.forEach { l ->
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(
+                                                    text = l.productName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                )
+                                                Text(
+                                                    text = "Rec ${l.receivedQty}/${l.orderedQty} @ ${MoneyUtils.formatBdt(l.unitPricePaisa, lang)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                                    color = if (l.receivedQty >= l.orderedQty) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Structured 3-Column Financial Totals Strip
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    when (po.status) {
-                                        PurchaseStatus.DRAFT.name -> {
-                                            Button(onClick = { onProcessPurchaseAction(po.id, "CONFIRM", emptyMap()) }) { Text("Confirm PO") }
-                                            OutlinedButton(onClick = { onProcessPurchaseAction(po.id, "CANCEL", emptyMap()) }) { Text("Cancel") }
-                                        }
-                                        PurchaseStatus.CONFIRMED.name, PurchaseStatus.PARTIAL_RECEIVED.name -> {
-                                            Button(onClick = { onProcessPurchaseAction(po.id, "RECEIVE_ALL", emptyMap()) }) {
-                                                Text(if (po.status == PurchaseStatus.PARTIAL_RECEIVED.name) "Receive Remaining" else "Receive All")
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Min)
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TradeMetricCell(
+                                            label = "Total",
+                                            value = MoneyUtils.formatBdt(po.totalPaisa, lang),
+                                            valueColor = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        VerticalDivider(
+                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                        TradeMetricCell(
+                                            label = "Paid",
+                                            value = MoneyUtils.formatBdt(po.paidPaisa, lang),
+                                            valueColor = EmeraldSuccess,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        VerticalDivider(
+                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                        val dueDisplay = if (po.status == PurchaseStatus.RETURNED.name) 0L else po.duePaisa
+                                        TradeMetricCell(
+                                            label = "Due",
+                                            value = MoneyUtils.formatBdt(dueDisplay, lang),
+                                            valueColor = if (dueDisplay > 0L) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                // Compact Action Row (zero wasted vertical space, always-visible PDF)
+                                if (!selectionMode) {
+                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val compactPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                            val btnShape = RoundedCornerShape(9.dp)
+                                            when (po.status) {
+                                                PurchaseStatus.DRAFT.name -> {
+                                                    Button(
+                                                        onClick = { onProcessPurchaseAction(po.id, "CONFIRM", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Confirm PO", style = MaterialTheme.typography.labelMedium) }
+                                                    OutlinedButton(
+                                                        onClick = { onProcessPurchaseAction(po.id, "CANCEL", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Cancel", style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                PurchaseStatus.CONFIRMED.name, PurchaseStatus.PARTIAL_RECEIVED.name -> {
+                                                    Button(
+                                                        onClick = { onProcessPurchaseAction(po.id, "RECEIVE_ALL", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) {
+                                                        Text(
+                                                            if (po.status == PurchaseStatus.PARTIAL_RECEIVED.name) "Receive Remaining" else "Receive All",
+                                                            style = MaterialTheme.typography.labelMedium
+                                                        )
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { partialReceivePo = po },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp).testTag("partial_receipt_${po.id}")
+                                                    ) { Text("Partial Receipt", style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                PurchaseStatus.RECEIVED.name -> {
+                                                    Button(
+                                                        onClick = { onProcessPurchaseAction(po.id, "BILL", emptyMap()) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Post Vendor Bill", style = MaterialTheme.typography.labelMedium) }
+                                                    TextButton(
+                                                        onClick = { onProcessPurchaseAction(po.id, "RETURN", emptyMap()) },
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
+                                                }
+                                                PurchaseStatus.BILLED.name -> {
+                                                    if (po.duePaisa > 0L) {
+                                                        Button(
+                                                            onClick = { payingPurchase = po },
+                                                            shape = btnShape,
+                                                            contentPadding = compactPadding,
+                                                            modifier = Modifier.height(32.dp)
+                                                        ) { Text("Pay Vendor", style = MaterialTheme.typography.labelMedium) }
+                                                    }
+                                                    TextButton(
+                                                        onClick = { onProcessPurchaseAction(po.id, "RETURN", emptyMap()) },
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(32.dp)
+                                                    ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
+                                                }
                                             }
+                                            // Always-visible PDF button starting from DRAFT onwards
                                             OutlinedButton(
-                                                onClick = { partialReceivePo = po },
-                                                modifier = Modifier.testTag("partial_receipt_${po.id}")
-                                            ) { Text("Partial Receipt") }
-                                        }
-                                        PurchaseStatus.RECEIVED.name -> {
-                                            Button(onClick = { onProcessPurchaseAction(po.id, "BILL", emptyMap()) }) { Text("Post Vendor Bill") }
-                                            TextButton(onClick = { onProcessPurchaseAction(po.id, "RETURN", emptyMap()) }) { Text("Return", color = CrimsonAlert) }
-                                        }
-                                        PurchaseStatus.BILLED.name -> {
-                                            if (po.duePaisa > 0L) {
-                                                Button(onClick = { payingPurchase = po }) { Text("Pay Vendor") }
+                                                onClick = {
+                                                    ExportManager.exportPurchasePdfAndShare(context, state.activeShop, po, lang).onFailure { err ->
+                                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                shape = btnShape,
+                                                contentPadding = compactPadding,
+                                                modifier = Modifier.height(32.dp).testTag("pdf_purchase_${po.id}")
+                                            ) {
+                                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("PDF", style = MaterialTheme.typography.labelMedium)
                                             }
-                                            TextButton(onClick = { onProcessPurchaseAction(po.id, "RETURN", emptyMap()) }) { Text("Return", color = CrimsonAlert) }
                                         }
                                     }
                                 }
@@ -353,7 +765,7 @@ fun PurchaseScreen(
                     }
                 }
             }
-            item { Spacer(Modifier.height(72.dp)) }
+            item { Spacer(Modifier.height(88.dp)) }
         }
     }
 
@@ -389,6 +801,73 @@ fun PurchaseScreen(
                 onCreatePurchaseOrder(vId, vName, lines, vat, note, loc)
                 showCreatePo = false
             }
+        )
+    }
+
+    val activePreviewPo = previewPurchase
+    if (activePreviewPo != null) {
+        AlertDialog(
+            onDismissRequest = { previewPurchase = null },
+            title = { Text("Purchase ${activePreviewPo.poNumber}") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(state.activeShop.shopName, style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Status:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        StatusPill(activePreviewPo.status.replace("_", " "), statusColorFor(activePreviewPo.status))
+                    }
+                    Text("Vendor: ${activePreviewPo.vendorName}", style = MaterialTheme.typography.bodySmall)
+                    Text("Location: ${activePreviewPo.locationName.ifBlank { "Main Store" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Date: ${MoneyUtils.formatDateTime(activePreviewPo.dateEpochMs)}", style = MaterialTheme.typography.bodySmall)
+                    if (activePreviewPo.note.isNotBlank()) {
+                        Text("Note: ${activePreviewPo.note}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider()
+                    activePreviewPo.lines.forEach { line ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${line.productName} (Rec ${line.receivedQty}/${line.orderedQty})", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(MoneyUtils.formatBdt(line.lineTotalPaisa, lang), style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily))
+                        }
+                    }
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Subtotal", style = MaterialTheme.typography.bodySmall)
+                        Text(MoneyUtils.formatBdt(activePreviewPo.subtotalPaisa, lang), style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily))
+                    }
+                    if (activePreviewPo.vatPaisa > 0L) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("VAT", style = MaterialTheme.typography.bodySmall)
+                            Text(MoneyUtils.formatBdt(activePreviewPo.vatPaisa, lang), style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Grand Total", style = MaterialTheme.typography.titleSmall)
+                        Text(MoneyUtils.formatBdt(activePreviewPo.totalPaisa, lang), style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Paid / Due", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${MoneyUtils.formatBdt(activePreviewPo.paidPaisa, lang)} / ${MoneyUtils.formatBdt(activePreviewPo.duePaisa, lang)}",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    ExportManager.exportPurchasePdfAndShare(context, state.activeShop, activePreviewPo, lang).onFailure { err ->
+                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF")
+                }
+            },
+            dismissButton = { TextButton(onClick = { previewPurchase = null }) { Text("Close") } }
         )
     }
 

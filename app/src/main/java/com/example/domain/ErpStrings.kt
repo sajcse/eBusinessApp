@@ -30,6 +30,8 @@ object ErpStrings {
     fun accounting(lang: AppLanguage) = tr(lang, "Accounting", "হিসাবরক্ষণ")
     fun expenses(lang: AppLanguage) = tr(lang, "Expenses", "ব্যয় ব্যবস্থাপনা")
     fun reports(lang: AppLanguage) = tr(lang, "Reports & Analytics", "রিপোর্ট ও বিশ্লেষণ")
+    fun inventoryMovement(lang: AppLanguage) = tr(lang, "Inventory Movement", "মজুদ মুভমেন্ট")
+    fun stockReport(lang: AppLanguage) = tr(lang, "Stock Report", "স্টক রিপোর্ট")
     fun customers(lang: AppLanguage) = tr(lang, "Customers", "ক্রেতা তালিকা")
     fun vendors(lang: AppLanguage) = tr(lang, "Vendors", "সরবরাহকারী")
     fun shopCreation(lang: AppLanguage) = tr(lang, "Shop Creation & Branches", "শপ তৈরি ও শাখা")

@@ -107,7 +107,7 @@ fun MoreHubScreen(
     val itemsList = listOf(
         Triple("accounting", ErpStrings.accounting(lang), "Chart of Accounts (Add/Remove), Journals, P&L & Balance Sheet") to (Icons.Filled.AccountBalance to RoyalBlue),
         Triple("expenses", ErpStrings.expenses(lang), "Daily Shop Expenses, Categories, Custom Payments & Approvals") to (Icons.AutoMirrored.Filled.ReceiptLong to CrimsonAlert),
-        Triple("reports", ErpStrings.reports(lang), "Sales, Purchase, Inventory, Aging, PDF & CSV Export") to (Icons.Filled.Analytics to EmeraldSuccess),
+        Triple("reports", ErpStrings.reports(lang), "Stock Report, Inventory Movement, Sales, Purchase, Statements & PDF") to (Icons.Filled.Analytics to EmeraldSuccess),
         Triple("customers", ErpStrings.customers(lang), "Customer Statements, Credit Limits & Due Collection") to (Icons.Filled.Groups to CobaltBlue),
         Triple("vendors", ErpStrings.vendors(lang), "Vendor Statements, Payables & Due Settlement") to (Icons.Filled.LocalShipping to AmberWarning),
         Triple("shop_creation", ErpStrings.shopCreation(lang), "Create New Shops, Switch Branches, Tax, Payment Methods, Units & Locations") to (Icons.Filled.Storefront to RoyalBlue),
@@ -126,7 +126,7 @@ fun MoreHubScreen(
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = "${state.activeShop.shopName} • Role: ${state.activeRole.label}",
+                text = "${state.activeShop.shopName} • ${state.userNameWithRole}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -830,6 +830,7 @@ fun ExpensesScreen(
     onAdvanceExpense: (expenseId: String, action: String, methodCode: String) -> Unit,
     onDeleteExpenses: (List<String>) -> Unit
 ) {
+    val context = LocalContext.current
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val canDeleteExpenses = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_EXPENSES, state.activeShop.rolePermissions)
@@ -968,14 +969,29 @@ fun ExpensesScreen(
                                     color = CrimsonAlert
                                 )
                             }
-                            if (!selectionMode && exp.status != ExpenseStatus.PAID.name && exp.status != ExpenseStatus.REJECTED.name) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!selectionMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     if (exp.status == ExpenseStatus.SUBMITTED.name || exp.status == ExpenseStatus.DRAFT.name) {
                                         Button(onClick = { onAdvanceExpense(exp.id, "APPROVE", "CASH") }) { Text("Approve") }
                                         OutlinedButton(onClick = { onAdvanceExpense(exp.id, "REJECT", "CASH") }) { Text("Reject") }
                                     }
                                     if (exp.status == ExpenseStatus.APPROVED.name || exp.status == ExpenseStatus.UNPAID.name) {
                                         Button(onClick = { payingExpense = exp }) { Text("Pay Expense") }
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            ExportManager.exportExpensePdfAndShare(context, state.activeShop, exp, lang).onFailure { err ->
+                                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("pdf_expense_${exp.id}")
+                                    ) {
+                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PDF")
                                     }
                                 }
                             }

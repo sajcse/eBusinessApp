@@ -75,7 +75,7 @@ data class ErpUiState(
     val activeRole: UserRole = UserRole.ADMIN,
     val language: AppLanguage = AppLanguage.EN,
     val darkMode: Boolean = false,
-    val selectedPeriod: DashboardPeriod = DashboardPeriod.THIS_MONTH,
+    val selectedPeriod: DashboardPeriod = DashboardPeriod.TODAY,
     val customStartMs: Long = System.currentTimeMillis() - 7L * 86_400_000L,
     val customEndMs: Long = System.currentTimeMillis(),
     val products: List<Product> = emptyList(),
@@ -100,4 +100,10 @@ data class ErpUiState(
     val customers: List<Contact> get() = contacts.filter { it.contactType == "CUSTOMER" }
     val vendors: List<Contact> get() = contacts.filter { it.contactType == "VENDOR" }
     val lowStockProducts: List<Product> get() = products.filter { it.status == "ACTIVE" && it.currentStock <= it.minStock }
+    val activeUserDisplayName: String
+        get() = userProfile?.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: userProfile?.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+            ?: if (isDemoMode) "Demo Owner" else "Shop Owner"
+    val userNameWithRole: String
+        get() = "$activeUserDisplayName • ${activeRole.label}"
 }

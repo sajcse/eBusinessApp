@@ -36,6 +36,7 @@ import com.example.domain.UserRole
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -206,6 +207,16 @@ class ErpViewModel(
     fun refreshWorkspace() {
         viewModelScope.launch {
             _uiState.update { it.copy(refreshing = true) }
+            if (isDemo) {
+                syncDemoState()
+            } else {
+                val activeId = _uiState.value.activeShop.id.ifBlank { observedShopId.orEmpty() }
+                if (activeId.isNotBlank()) {
+                    observedShopId = null
+                    attachShopStreams(activeId)
+                }
+            }
+            delay(450L)
             _uiState.update { recomputeAnalytics(it.copy(refreshing = false)) }
         }
     }

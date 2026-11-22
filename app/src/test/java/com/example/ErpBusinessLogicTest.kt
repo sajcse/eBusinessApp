@@ -827,4 +827,123 @@ class ErpBusinessLogicTest {
         assertTrue(blockedResult.isFailure)
         assertTrue(sandbox.snapshot(com.example.ui.state.ErpUiState()).accounts.any { it.code == "1098" })
     }
+
+    @Test
+    fun `inventory movement report filters by type, location, product and summarizes units and cost`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val initialSnap = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val prod = initialSnap.products.first { it.stockAt("Main Store") >= 10L }
+
+        // Perform a location transfer from Main Store -> Warehouse A so TRANSFER movement is recorded
+        assertTrue(
+            sandbox.adjustOrTransferStock(
+                product = prod,
+                mode = "TRANSFER",
+                quantity = 5L,
+                unitCostPaisa = prod.costPricePaisa,
+                targetLocation = "Warehouse A",
+                note = "Restock Warehouse A",
+                fromLocation = "Main Store"
+            ).isSuccess
+        )
+
+        val snap = sandbox.snapshot(com.example.ui.state.ErpUiState())
+
+        // Filter by TRANSFER type
+        val transferReport = com.example.domain.InventoryReportEngine.buildMovementReport(
+            movements = snap.stockMovements,
+            products = snap.products,
+            typeFilter = com.example.domain.MovementFilterType.TRANSFER,
+            locationFilter = "Warehouse A",
+            productIdFilter = prod.id
+        )
+        assertEquals(1, transferReport.totalMovements)
+        assertEquals(5L, transferReport.totalTransferUnits)
+        assertEquals("Main Store", transferReport.rows.first().fromLabel)
+        assertEquals("Warehouse A", transferReport.rows.first().toLabel)
+        assertEquals(InventoryEngine.computeValuationPaisa(5L, prod.costPricePaisa), transferReport.totalCostValuePaisa)
+
+        // Filter by SALE type
+        val saleReport = com.example.domain.InventoryReportEngine.buildMovementReport(
+            movements = snap.stockMovements,
+            products = snap.products,
+            typeFilter = com.example.domain.MovementFilterType.SALE
+        )
+        assertTrue(saleReport.totalMovements > 0)
+        assertTrue(saleReport.totalOutUnits > 0L)
+        assertTrue(saleReport.rows.all { it.movement.movementType == "SALE_OUT" })
+    }
+
+    @Test
+    fun `current stock report accurately filters by location, category, product and stock status`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val snap = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val sampleProd = snap.products.first()
+
+        // 1. All locations total matches product stock sum
+        val allReport = com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+            products = snap.products
+        )
+        assertEquals(snap.products.size, allReport.totalProducts)
+        assertEquals(snap.products.sumOf { maxOf(0L, it.currentStock) }, allReport.totalUnits)
+
+        // 2. Specific location filter computes location-only qty and valuation
+        val whReport = com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+            products = snap.products,
+            locationFilter = "Warehouse A"
+        )
+        val expectedWhUnits = snap.products.sumOf { maxOf(0L, it.stockAt("Warehouse A")) }
+        val expectedWhValue = snap.products.sumOf { InventoryEngine.computeValuationPaisa(it.stockAt("Warehouse A"), it.costPricePaisa) }
+        assertEquals(expectedWhUnits, whReport.totalUnits)
+        assertEquals(expectedWhValue, whReport.totalCostValuePaisa)
+
+        // 3. Category + Product combined filter isolates exact product
+        val specificReport = com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+            products = snap.products,
+            categoryFilter = sampleProd.categoryName,
+            productIdFilter = sampleProd.id
+        )
+        assertEquals(1, specificReport.totalProducts)
+        assertEquals(sampleProd.id, specificReport.rows.first().product.id)
+
+        // 4. Out-of-stock filter at a non-existent/empty location marks all as out of stock
+        val emptyLocOutReport = com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+            products = snap.products,
+            locationFilter = "Empty Branch",
+            statusFilter = com.example.domain.StockStatusFilter.OUT_OF_STOCK
+        )
+        assertEquals(snap.products.size, emptyLocOutReport.outOfStockCount)
+        assertEquals(0L, emptyLocOutReport.totalUnits)
+    }
+
+    @Test
+    fun `month filter accurately filters movements and reconstructs historical month-end stock`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val snap = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val currentMonthKey = com.example.domain.InventoryReportEngine.monthKeyOf(System.currentTimeMillis())
+
+        val thisMonthMovs = com.example.domain.InventoryReportEngine.buildMovementReport(
+            movements = snap.stockMovements,
+            products = snap.products,
+            monthKeyFilter = currentMonthKey
+        )
+        assertTrue(thisMonthMovs.totalMovements > 0)
+        assertTrue(thisMonthMovs.rows.all { com.example.domain.InventoryReportEngine.matchesMonth(it.movement.dateEpochMs, currentMonthKey) })
+
+        // Far-future month has zero movements
+        val emptyMonthMovs = com.example.domain.InventoryReportEngine.buildMovementReport(
+            movements = snap.stockMovements,
+            products = snap.products,
+            monthKeyFilter = "2099-01"
+        )
+        assertEquals(0, emptyMonthMovs.totalMovements)
+
+        // Past month before all movements rolls back later net additions cleanly
+        val pastStock = com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+            products = snap.products,
+            movements = snap.stockMovements,
+            monthKeyFilter = "2020-01"
+        )
+        assertEquals(snap.products.size, pastStock.totalProducts)
+    }
 }

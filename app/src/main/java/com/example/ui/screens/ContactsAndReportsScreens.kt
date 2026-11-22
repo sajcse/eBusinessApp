@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -43,6 +45,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -50,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,12 +65,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.Contact
 import com.example.data.remote.ExportManager
+import com.example.domain.AccountType
+import com.example.domain.AccountingEngine
+import com.example.domain.ChartOfAccountsDefaults
 import com.example.domain.ErpStrings
 import com.example.domain.InventoryEngine
+import com.example.domain.InventoryReportEngine
 import com.example.domain.MoneyUtils
+import com.example.domain.MovementFilterType
+import com.example.domain.StockStatusFilter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusPill
 import com.example.ui.state.ErpUiState
@@ -84,6 +96,7 @@ fun ContactsScreen(
     ) -> Unit,
     onSettleDue: (contact: Contact, methodCode: String, amountPaisa: Long, note: String) -> Unit
 ) {
+    val context = LocalContext.current
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val isVendor = contactType == "VENDOR"
@@ -115,19 +128,68 @@ fun ContactsScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search name or mobile...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Search name or mobile...") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            val listTitle = if (isVendor) "Vendor List" else "Customer List"
+                            val headers = listOf("Name", "Mobile", "Address", "Credit Limit (BDT)", "Current Due (BDT)", "Status")
+                            val rows = filtered.map { c ->
+                                listOf(
+                                    c.name,
+                                    c.mobile.ifBlank { "—" },
+                                    c.address.ifBlank { "—" },
+                                    MoneyUtils.formatBdt(c.creditLimitPaisa, lang, false),
+                                    MoneyUtils.formatBdt(c.currentDuePaisa, lang, false),
+                                    if (c.currentDuePaisa > 0L) "Due" else "Settled"
+                                )
+                            }
+                            val totalDue = filtered.sumOf { it.currentDuePaisa }
+                            val withDueCount = filtered.count { it.currentDuePaisa > 0L }
+                            ExportManager.exportReportPdfAndShare(
+                                context = context,
+                                shopName = state.activeShop.shopName,
+                                reportTitle = listTitle,
+                                headers = headers,
+                                rows = rows,
+                                filterSummary = if (query.isNotBlank()) "Search: \"${query.trim()}\"" else "All ${if (isVendor) "Vendors" else "Customers"}",
+                                summaryMetrics = listOf(
+                                    (if (isVendor) "Total Vendors" else "Total Customers") to filtered.size.toString(),
+                                    "With Due" to withDueCount.toString(),
+                                    "Total Outstanding" to MoneyUtils.formatBdt(totalDue, lang)
+                                ),
+                                columnWeights = listOf(1.6f, 1.1f, 1.6f, 1.1f, 1.1f, 0.8f),
+                                landscape = true
+                            ).onFailure { err ->
+                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = filtered.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                        modifier = Modifier.testTag("export_${contactType.lowercase()}_list_pdf_button")
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export $title PDF", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("PDF", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
             if (filtered.isEmpty()) {
                 item {
@@ -142,15 +204,29 @@ fun ContactsScreen(
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = CardDefaults.outlinedCardBorder(),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().clickable { selectedContact = contact }
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(contact.name, style = MaterialTheme.typography.titleMedium)
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
                                     Text(
-                                        "${contact.mobile.ifBlank { "No phone" }} • ${contact.address.ifBlank { "Dhaka" }}",
+                                        text = contact.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${contact.mobile.ifBlank { "No phone" }} • ${contact.address.ifBlank { "Dhaka" }}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -160,15 +236,56 @@ fun ContactsScreen(
                                     color = if (contact.currentDuePaisa > 0L) CrimsonAlert else EmeraldSuccess
                                 )
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    "Credit Limit: ${MoneyUtils.formatBdt(contact.creditLimitPaisa, lang, compact = true)}",
+                                    text = "Credit Limit: ${MoneyUtils.formatBdt(contact.creditLimitPaisa, lang, compact = true)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                if (contact.currentDuePaisa > 0L) {
-                                    Button(onClick = { settleContact = contact }) {
-                                        Text(if (isVendor) "Pay Vendor" else "Collect Due")
+                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                ExportManager.exportContactStatementPdfAndShare(
+                                                    context = context,
+                                                    shop = state.activeShop,
+                                                    contact = contact,
+                                                    sales = state.sales,
+                                                    purchases = state.purchases,
+                                                    payments = state.payments,
+                                                    language = lang
+                                                ).onFailure { err ->
+                                                    Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier
+                                                .height(32.dp)
+                                                .testTag("contact_pdf_button_${contact.id}")
+                                        ) {
+                                            Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export ${contact.name} Statement PDF", modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("PDF", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        if (contact.currentDuePaisa > 0L) {
+                                            Button(
+                                                onClick = { settleContact = contact },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(32.dp)
+                                            ) {
+                                                Text(if (isVendor) "Pay Vendor" else "Collect Due", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -261,7 +378,26 @@ fun ContactsScreen(
                     }
                 }
             },
-            confirmButton = { Button(onClick = { selectedContact = null }) { Text("Close") } }
+            confirmButton = {
+                Button(onClick = {
+                    ExportManager.exportContactStatementPdfAndShare(
+                        context = context,
+                        shop = state.activeShop,
+                        contact = stContact,
+                        sales = state.sales,
+                        purchases = state.purchases,
+                        payments = state.payments,
+                        language = lang
+                    ).onFailure { err ->
+                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF")
+                }
+            },
+            dismissButton = { TextButton(onClick = { selectedContact = null }) { Text("Close") } }
         )
     }
 
@@ -310,94 +446,300 @@ fun ReportsScreen(
 ) {
     val context = LocalContext.current
     val lang = state.language
-    var selectedReport by remember { mutableStateOf("SALES") }
+    // No report selected by default — user picks from the organized Select Report dropdown
+    var selectedReport by remember { mutableStateOf<String?>(null) }
     var reportDropdownExpanded by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf("") }
+    var selectedMonth by remember { mutableStateOf("ALL") }
 
-    val reportOptions = listOf(
-        "SALES" to "Sales Report",
-        "PURCHASE" to "Purchase Report",
-        "INVENTORY" to "Stock Valuation",
-        "EXPENSES" to "Expense Report",
-        "AGING" to "AR / AP Aging",
-        "LEDGER" to "General Ledger",
-        "STATEMENTS" to "Financial Statements"
-    )
+    // Dedicated filters for Current Stock Report
+    var stockLocationFilter by remember { mutableStateOf("ALL") }
+    var stockCategoryFilter by remember { mutableStateOf("ALL") }
+    var stockProductFilter by remember { mutableStateOf("ALL") }
+    var stockStatusFilter by remember { mutableStateOf(StockStatusFilter.ALL) }
 
-    val statementSections = remember(state.statements, lang) {
-        val st = state.statements
-        listOf(
-            "Trial Balance" to listOf(
-                "Total Debits" to MoneyUtils.formatBdt(st.trialBalanceDebitPaisa, lang),
-                "Total Credits" to MoneyUtils.formatBdt(st.trialBalanceCreditPaisa, lang),
-                "Ledger Status" to if (st.trialBalanceDebitPaisa == st.trialBalanceCreditPaisa) "BALANCED ✓" else "CHECK VARIANCE"
-            ),
-            "Profit & Loss (Income Statement)" to listOf(
-                "Net Sales Revenue" to MoneyUtils.formatBdt(st.totalRevenuePaisa, lang),
-                "Less: Cost of Goods Sold (COGS)" to MoneyUtils.formatBdt(st.totalCogsPaisa, lang),
-                "Gross Profit" to MoneyUtils.formatBdt(st.grossProfitPaisa, lang),
-                "Less: Operating Expenses" to MoneyUtils.formatBdt(st.totalOperatingExpensesPaisa, lang),
-                "Net Profit / (Loss)" to MoneyUtils.formatBdt(st.netProfitPaisa, lang)
-            ),
-            "Balance Sheet" to listOf(
-                "Total Assets" to MoneyUtils.formatBdt(st.totalAssetsPaisa, lang),
-                "Total Liabilities" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa, lang),
-                "Owner's Equity + Net Profit" to MoneyUtils.formatBdt(st.totalEquityWithProfitPaisa, lang),
-                "Liabilities + Equity" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa + st.totalEquityWithProfitPaisa, lang)
-            ),
-            "Cash Flow Summary" to listOf(
-                "Customer Cash Inflows" to MoneyUtils.formatBdt(st.cashInflowPaisa, lang),
-                "Vendor & Expense Outflows" to MoneyUtils.formatBdt(st.cashOutflowPaisa, lang),
-                "Net Cash Flow" to MoneyUtils.formatBdt(st.netCashFlowPaisa, lang)
-            )
+    // Dedicated filters for Inventory Movement Report
+    var movementTypeFilter by remember { mutableStateOf(MovementFilterType.ALL) }
+    var movementLocationFilter by remember { mutableStateOf("ALL") }
+    var movementProductFilter by remember { mutableStateOf("ALL") }
+
+    val monthOptions = remember(
+        state.sales, state.purchases, state.expenses,
+        state.stockMovements, state.journalEntries, state.payments
+    ) {
+        val allDates = buildList {
+            state.sales.forEach { add(it.dateEpochMs) }
+            state.purchases.forEach { add(it.dateEpochMs) }
+            state.expenses.forEach { add(it.dateEpochMs) }
+            state.stockMovements.forEach { add(it.dateEpochMs) }
+            state.journalEntries.forEach { add(it.dateEpochMs) }
+            state.payments.forEach { add(it.dateEpochMs) }
+        }
+        InventoryReportEngine.collectMonthOptions(allDates)
+    }
+    val selectedMonthLabel = InventoryReportEngine.formatMonthLabel(selectedMonth)
+
+    val allLocations = remember(state.activeShop.locations, state.products, state.stockMovements) {
+        InventoryReportEngine.collectAllLocations(state.activeShop.effectiveLocations(), state.products, state.stockMovements)
+    }
+    val allCategories = remember(state.products, state.categories) {
+        InventoryReportEngine.collectAllCategories(state.products, state.categories.map { it.name })
+    }
+    val currentStockReport = remember(state.products, state.stockMovements, stockLocationFilter, stockCategoryFilter, stockProductFilter, stockStatusFilter, selectedMonth) {
+        InventoryReportEngine.buildCurrentStockReport(
+            products = state.products,
+            locationFilter = stockLocationFilter,
+            categoryFilter = stockCategoryFilter,
+            productIdFilter = stockProductFilter,
+            statusFilter = stockStatusFilter,
+            movements = state.stockMovements,
+            monthKeyFilter = selectedMonth
+        )
+    }
+    val movementReport = remember(state.stockMovements, state.products, movementTypeFilter, movementLocationFilter, movementProductFilter, selectedMonth) {
+        InventoryReportEngine.buildMovementReport(
+            movements = state.stockMovements,
+            products = state.products,
+            typeFilter = movementTypeFilter,
+            locationFilter = movementLocationFilter,
+            productIdFilter = movementProductFilter,
+            monthKeyFilter = selectedMonth
         )
     }
 
-    val filteredStatementSections = remember(statementSections, search) {
-        val q = search.trim()
-        if (q.isBlank()) statementSections
-        else statementSections.mapNotNull { (secTitle, rows) ->
-            if (secTitle.contains(q, ignoreCase = true)) {
-                secTitle to rows
-            } else {
-                val matching = rows.filter { (k, v) -> k.contains(q, ignoreCase = true) || v.contains(q, ignoreCase = true) }
-                if (matching.isNotEmpty()) secTitle to matching else null
+    // Organized logical ERP sequence: Trading -> Inventory -> Accounting & Finance
+    val reportOptions = listOf(
+        Triple("SALES", "Sales Report", "Trading & Operations"),
+        Triple("PURCHASE", "Purchase Report", "Trading & Operations"),
+        Triple("EXPENSES", "Expense Report", "Trading & Operations"),
+        Triple("STOCK_REPORT", "Stock Report (Current Stock)", "Inventory & Stock"),
+        Triple("INVENTORY", "Stock Valuation", "Inventory & Stock"),
+        Triple("INVENTORY_MOVEMENT", "Inventory Movement Report", "Inventory & Stock"),
+        Triple("AGING", "AR / AP Aging", "Accounting & Finance"),
+        Triple("LEDGER", "General Ledger", "Accounting & Finance"),
+        Triple("STATEMENTS", "Financial Statements", "Accounting & Finance")
+    )
+
+    // Month-aware Financial Statements
+    val statementSections = remember(state.statements, state.journalEntries, state.payments, state.accounts, selectedMonth, lang) {
+        if (selectedMonth == "ALL") {
+            val st = state.statements
+            listOf(
+                "Trial Balance" to listOf(
+                    "Total Debits" to MoneyUtils.formatBdt(st.trialBalanceDebitPaisa, lang),
+                    "Total Credits" to MoneyUtils.formatBdt(st.trialBalanceCreditPaisa, lang),
+                    "Ledger Status" to if (st.trialBalanceDebitPaisa == st.trialBalanceCreditPaisa) "BALANCED ✓" else "CHECK VARIANCE"
+                ),
+                "Profit & Loss (Income Statement)" to listOf(
+                    "Net Sales Revenue" to MoneyUtils.formatBdt(st.totalRevenuePaisa, lang),
+                    "Less: Cost of Goods Sold (COGS)" to MoneyUtils.formatBdt(st.totalCogsPaisa, lang),
+                    "Gross Profit" to MoneyUtils.formatBdt(st.grossProfitPaisa, lang),
+                    "Less: Operating Expenses" to MoneyUtils.formatBdt(st.totalOperatingExpensesPaisa, lang),
+                    "Net Profit / (Loss)" to MoneyUtils.formatBdt(st.netProfitPaisa, lang)
+                ),
+                "Balance Sheet" to listOf(
+                    "Total Assets" to MoneyUtils.formatBdt(st.totalAssetsPaisa, lang),
+                    "Total Liabilities" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa, lang),
+                    "Owner's Equity + Net Profit" to MoneyUtils.formatBdt(st.totalEquityWithProfitPaisa, lang),
+                    "Liabilities + Equity" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa + st.totalEquityWithProfitPaisa, lang)
+                ),
+                "Cash Flow Summary" to listOf(
+                    "Customer Cash Inflows" to MoneyUtils.formatBdt(st.cashInflowPaisa, lang),
+                    "Vendor & Expense Outflows" to MoneyUtils.formatBdt(st.cashOutflowPaisa, lang),
+                    "Net Cash Flow" to MoneyUtils.formatBdt(st.netCashFlowPaisa, lang)
+                )
+            )
+        } else {
+            val monthJournals = state.journalEntries.filter {
+                it.status != "REVERSED" && InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth)
             }
+            val accountTypeMap = state.accounts.associate { it.code to AccountType.fromRaw(it.accountType) }
+            var totalDr = 0L
+            var totalCr = 0L
+            var revenue = 0L
+            var cogs = 0L
+            var opEx = 0L
+            monthJournals.forEach { je ->
+                je.lines.forEach { line ->
+                    totalDr += line.debitPaisa
+                    totalCr += line.creditPaisa
+                    val type = accountTypeMap[line.accountCode]
+                        ?: ChartOfAccountsDefaults.DEFAULT_ACCOUNTS.firstOrNull { it.code == line.accountCode }?.accountType
+                        ?: AccountType.ASSET
+                    val delta = AccountingEngine.computeAccountBalanceDelta(type, line.debitPaisa, line.creditPaisa)
+                    when {
+                        type == AccountType.REVENUE -> revenue += delta
+                        line.accountCode == ChartOfAccountsDefaults.COGS -> cogs += delta
+                        type == AccountType.EXPENSE -> opEx += delta
+                    }
+                }
+            }
+            val grossProfit = revenue - cogs
+            val netProfit = grossProfit - opEx
+            val monthPayments = state.payments.filter { InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth) }
+            val cashIn = monthPayments.filter { it.direction == "CUSTOMER_RECEIPT" }.sumOf { it.amountPaisa }
+            val cashOut = monthPayments.filter { it.direction == "VENDOR_PAYMENT" || it.direction == "EXPENSE_PAYMENT" }.sumOf { it.amountPaisa }
+            val st = state.statements
+            listOf(
+                "Trial Balance ($selectedMonthLabel)" to listOf(
+                    "Period Total Debits" to MoneyUtils.formatBdt(totalDr, lang),
+                    "Period Total Credits" to MoneyUtils.formatBdt(totalCr, lang),
+                    "Ledger Status" to if (totalDr == totalCr) "BALANCED ✓" else "CHECK VARIANCE"
+                ),
+                "Profit & Loss ($selectedMonthLabel)" to listOf(
+                    "Net Sales Revenue" to MoneyUtils.formatBdt(revenue, lang),
+                    "Less: Cost of Goods Sold (COGS)" to MoneyUtils.formatBdt(cogs, lang),
+                    "Gross Profit" to MoneyUtils.formatBdt(grossProfit, lang),
+                    "Less: Operating Expenses" to MoneyUtils.formatBdt(opEx, lang),
+                    "Net Profit / (Loss)" to MoneyUtils.formatBdt(netProfit, lang)
+                ),
+                "Balance Sheet (Current Position)" to listOf(
+                    "Total Assets" to MoneyUtils.formatBdt(st.totalAssetsPaisa, lang),
+                    "Total Liabilities" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa, lang),
+                    "Owner's Equity + Net Profit" to MoneyUtils.formatBdt(st.totalEquityWithProfitPaisa, lang),
+                    "Liabilities + Equity" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa + st.totalEquityWithProfitPaisa, lang)
+                ),
+                "Cash Flow Summary ($selectedMonthLabel)" to listOf(
+                    "Customer Cash Inflows" to MoneyUtils.formatBdt(cashIn, lang),
+                    "Vendor & Expense Outflows" to MoneyUtils.formatBdt(cashOut, lang),
+                    "Net Cash Flow" to MoneyUtils.formatBdt(cashIn - cashOut, lang)
+                )
+            )
         }
     }
 
-    val (headers, rows) = remember(selectedReport, state, search, statementSections) {
+    val (headers, rows) = remember(selectedReport, selectedMonth, state, statementSections) {
         val rawPair = when (selectedReport) {
-            "SALES" -> listOf("Invoice", "Sale Type", "Reference", "Customer", "Status", "Total (BDT)", "Due (BDT)") to state.sales.map {
-                listOf(it.invoiceNumber, it.saleTypeLabel(), it.effectiveReference(), it.customerName, it.status, MoneyUtils.formatBdt(it.totalPaisa, lang, false), MoneyUtils.formatBdt(it.duePaisa, lang, false))
+            "SALES" -> listOf("Invoice", "Customer", "Sale Type", "Date", "Status", "Total (BDT)", "Due (BDT)") to state.sales
+                .filter { InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth) }
+                .map {
+                    listOf(
+                        it.invoiceNumber,
+                        it.customerName,
+                        it.saleTypeLabel(),
+                        MoneyUtils.formatDateTime(it.dateEpochMs),
+                        it.status.replace("_", " "),
+                        MoneyUtils.formatBdt(it.totalPaisa, lang, false),
+                        MoneyUtils.formatBdt(it.duePaisa, lang, false)
+                    )
+                }
+            "PURCHASE" -> listOf("PO #", "Vendor", "Date", "Status", "Total (BDT)", "Due (BDT)") to state.purchases
+                .filter { InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth) }
+                .map {
+                    listOf(
+                        it.poNumber,
+                        it.vendorName,
+                        MoneyUtils.formatDateTime(it.dateEpochMs),
+                        it.status.replace("_", " "),
+                        MoneyUtils.formatBdt(it.totalPaisa, lang, false),
+                        MoneyUtils.formatBdt(it.duePaisa, lang, false)
+                    )
+                }
+            "EXPENSES" -> listOf("Exp #", "Category", "Date", "Status", "Method", "Amount (BDT)") to state.expenses
+                .filter { InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth) }
+                .map {
+                    listOf(
+                        it.expenseNumber,
+                        it.category,
+                        MoneyUtils.formatDateTime(it.dateEpochMs),
+                        it.status,
+                        it.paymentMethod,
+                        MoneyUtils.formatBdt(it.amountPaisa, lang, false)
+                    )
+                }
+            "INVENTORY" -> {
+                val monthStock = InventoryReportEngine.buildCurrentStockReport(
+                    products = state.products,
+                    movements = state.stockMovements,
+                    monthKeyFilter = selectedMonth
+                )
+                listOf("SKU", "Product", "Stock", "WAC (BDT)", "Value (BDT)") to monthStock.rows.map { r ->
+                    listOf(
+                        r.product.sku,
+                        r.product.name,
+                        "${r.effectiveQty} ${r.product.unit}",
+                        MoneyUtils.formatBdt(r.unitCostPaisa, lang, false),
+                        MoneyUtils.formatBdt(r.totalCostValuePaisa, lang, false)
+                    )
+                }
             }
-            "PURCHASE" -> listOf("PO #", "Vendor", "Status", "Total (BDT)", "Due (BDT)") to state.purchases.map {
-                listOf(it.poNumber, it.vendorName, it.status, MoneyUtils.formatBdt(it.totalPaisa, lang, false), MoneyUtils.formatBdt(it.duePaisa, lang, false))
-            }
-            "INVENTORY" -> listOf("SKU", "Product", "Stock", "WAC (BDT)", "Value (BDT)") to state.products.map {
-                val v = InventoryEngine.computeValuationPaisa(it.currentStock, it.costPricePaisa)
-                listOf(it.sku, it.name, "${it.currentStock} ${it.unit}", MoneyUtils.formatBdt(it.costPricePaisa, lang, false), MoneyUtils.formatBdt(v, lang, false))
-            }
-            "EXPENSES" -> listOf("Exp #", "Category", "Status", "Method", "Amount (BDT)") to state.expenses.map {
-                listOf(it.expenseNumber, it.category, it.status, it.paymentMethod, MoneyUtils.formatBdt(it.amountPaisa, lang, false))
-            }
-            "AGING" -> listOf("Type", "Contact", "Mobile", "Limit (BDT)", "Outstanding (BDT)") to state.contacts.filter { it.currentDuePaisa > 0L }.map {
-                listOf(it.contactType, it.name, it.mobile, MoneyUtils.formatBdt(it.creditLimitPaisa, lang, false), MoneyUtils.formatBdt(it.currentDuePaisa, lang, false))
+            "AGING" -> {
+                if (selectedMonth == "ALL") {
+                    listOf("Type", "Contact", "Mobile", "Limit (BDT)", "Outstanding (BDT)") to state.contacts
+                        .filter { it.currentDuePaisa > 0L }
+                        .map {
+                            listOf(
+                                it.contactType,
+                                it.name,
+                                it.mobile,
+                                MoneyUtils.formatBdt(it.creditLimitPaisa, lang, false),
+                                MoneyUtils.formatBdt(it.currentDuePaisa, lang, false)
+                            )
+                        }
+                } else {
+                    val dueRows = mutableListOf<List<String>>()
+                    state.sales
+                        .filter { it.duePaisa > 0L && InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth) }
+                        .groupBy { it.customerName }
+                        .forEach { (name, list) ->
+                            val totalDue = list.sumOf { it.duePaisa }
+                            dueRows += listOf("CUSTOMER", name, "${list.size} invoice(s)", selectedMonthLabel, MoneyUtils.formatBdt(totalDue, lang, false))
+                        }
+                    state.purchases
+                        .filter { it.duePaisa > 0L && InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth) }
+                        .groupBy { it.vendorName }
+                        .forEach { (name, list) ->
+                            val totalDue = list.sumOf { it.duePaisa }
+                            dueRows += listOf("VENDOR", name, "${list.size} bill(s)", selectedMonthLabel, MoneyUtils.formatBdt(totalDue, lang, false))
+                        }
+                    listOf("Type", "Contact", "Documents", "Month", "Month Due (BDT)") to dueRows
+                }
             }
             "STATEMENTS" -> listOf("Statement", "Metric", "Amount") to statementSections.flatMap { (sec, items) ->
                 items.map { (k, v) -> listOf(sec, k, v) }
             }
-            else -> listOf("Code", "Account", "Type", "Balance (BDT)") to state.accounts.map {
-                listOf(it.code, it.name, it.accountType, MoneyUtils.formatBdt(it.balancePaisa, lang, false))
+            "LEDGER" -> {
+                if (selectedMonth == "ALL") {
+                    listOf("Code", "Account", "Type", "Balance (BDT)") to state.accounts.map {
+                        listOf(it.code, it.name, it.accountType, MoneyUtils.formatBdt(it.balancePaisa, lang, false))
+                    }
+                } else {
+                    val monthJournals = state.journalEntries.filter {
+                        it.status != "REVERSED" && InventoryReportEngine.matchesMonth(it.dateEpochMs, selectedMonth)
+                    }
+                    val drMap = mutableMapOf<String, Long>()
+                    val crMap = mutableMapOf<String, Long>()
+                    val nameMap = mutableMapOf<String, String>()
+                    monthJournals.forEach { je ->
+                        je.lines.forEach { l ->
+                            drMap[l.accountCode] = (drMap[l.accountCode] ?: 0L) + l.debitPaisa
+                            crMap[l.accountCode] = (crMap[l.accountCode] ?: 0L) + l.creditPaisa
+                            if (l.accountName.isNotBlank()) nameMap[l.accountCode] = l.accountName
+                        }
+                    }
+                    val acctByCode = state.accounts.associateBy { it.code }
+                    val codes = (drMap.keys + crMap.keys).sorted()
+                    listOf("Code", "Account", "Debit (BDT)", "Credit (BDT)", "Net Activity (BDT)") to codes.map { code ->
+                        val acct = acctByCode[code]
+                        val type = AccountType.fromRaw(acct?.accountType ?: "ASSET")
+                        val dr = drMap[code] ?: 0L
+                        val cr = crMap[code] ?: 0L
+                        val net = AccountingEngine.computeAccountBalanceDelta(type, dr, cr)
+                        listOf(
+                            code,
+                            acct?.name ?: nameMap[code] ?: code,
+                            MoneyUtils.formatBdt(dr, lang, false),
+                            MoneyUtils.formatBdt(cr, lang, false),
+                            MoneyUtils.formatBdt(net, lang, false)
+                        )
+                    }
+                }
             }
+            else -> emptyList<String>() to emptyList()
         }
-        val filteredRows = if (search.isBlank()) rawPair.second else rawPair.second.filter { r ->
-            r.any { it.contains(search, ignoreCase = true) }
-        }
-        rawPair.first to filteredRows
+        rawPair
     }
 
-    val currentTitle = reportOptions.firstOrNull { it.first == selectedReport }?.second ?: "Select Report"
+    val currentTitle = reportOptions.firstOrNull { it.first == selectedReport }?.second
 
     Column(Modifier.fillMaxSize()) {
         SubScreenTopBar(title = ErpStrings.reports(lang), onBack = onBack)
@@ -407,13 +749,17 @@ fun ReportsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            // Select Report Dropdown (Default: None selected)
+            item(key = "report_selector_dropdown") {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Surface(
                         onClick = { reportDropdownExpanded = true },
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(
+                            if (selectedReport != null) 1.5.dp else 1.dp,
+                            if (selectedReport != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("select_report_dropdown")
@@ -443,10 +789,10 @@ fun ReportsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        text = currentTitle,
+                                        text = currentTitle ?: "Choose a report...",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        fontWeight = if (currentTitle != null) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (currentTitle != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -463,7 +809,21 @@ fun ReportsScreen(
                         onDismissRequest = { reportDropdownExpanded = false },
                         modifier = Modifier.fillMaxWidth(0.9f)
                     ) {
-                        reportOptions.forEach { (key, label) ->
+                        var lastGroup = ""
+                        reportOptions.forEach { (key, label, groupName) ->
+                            if (groupName != lastGroup) {
+                                if (lastGroup.isNotEmpty()) {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                }
+                                Text(
+                                    text = groupName.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                )
+                                lastGroup = groupName
+                            }
                             val isSelected = selectedReport == key
                             DropdownMenuItem(
                                 text = {
@@ -493,83 +853,120 @@ fun ReportsScreen(
                     }
                 }
             }
-            item {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    placeholder = { Text("Filter report rows...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Filter") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            val res = if (selectedReport == "STATEMENTS") {
-                                ExportManager.exportFinancialStatementsPdfAndShare(
-                                    context = context,
-                                    shop = state.activeShop,
-                                    reportTitle = "Financial Statements",
-                                    sections = filteredStatementSections.ifEmpty { statementSections }
-                                )
-                            } else {
-                                ExportManager.exportReportPdfAndShare(
-                                    context = context,
-                                    shopName = state.activeShop.shopName,
-                                    reportTitle = currentTitle,
-                                    headers = headers,
-                                    rows = rows
-                                )
+
+            if (selectedReport == null) {
+                item(key = "no_report_selected_state") {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Assessment,
+                        title = "Select a Report",
+                        subtitle = "Choose any report from the Select Report dropdown above to view analytics, filter by month, and export PDF or CSV."
+                    )
+                }
+            } else {
+                // Month Filter Dropdown (available for every selected report)
+                item(key = "report_month_filter") {
+                    ReportFilterDropdown(
+                        label = "Filter by Month",
+                        selectedValue = selectedMonthLabel,
+                        icon = Icons.Filled.CalendarMonth,
+                        options = monthOptions,
+                        selectedKey = selectedMonth,
+                        isActive = selectedMonth != "ALL",
+                        onSelect = { selectedMonth = it },
+                        testTag = "report_month_filter",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (selectedReport == "STOCK_REPORT") {
+                    currentStockReportItems(
+                        context = context,
+                        state = state,
+                        locations = allLocations,
+                        categories = allCategories,
+                        report = currentStockReport,
+                        locationFilter = stockLocationFilter,
+                        onLocationChange = { stockLocationFilter = it },
+                        categoryFilter = stockCategoryFilter,
+                        onCategoryChange = { stockCategoryFilter = it },
+                        productIdFilter = stockProductFilter,
+                        onProductChange = { stockProductFilter = it },
+                        statusFilter = stockStatusFilter,
+                        onStatusChange = { stockStatusFilter = it },
+                        monthKeyFilter = selectedMonth,
+                        onMonthReset = { selectedMonth = "ALL" }
+                    )
+                } else if (selectedReport == "INVENTORY_MOVEMENT") {
+                    inventoryMovementReportItems(
+                        context = context,
+                        state = state,
+                        locations = allLocations,
+                        report = movementReport,
+                        movementTypeFilter = movementTypeFilter,
+                        onMovementTypeChange = { movementTypeFilter = it },
+                        locationFilter = movementLocationFilter,
+                        onLocationChange = { movementLocationFilter = it },
+                        productIdFilter = movementProductFilter,
+                        onProductChange = { movementProductFilter = it },
+                        monthKeyFilter = selectedMonth,
+                        onMonthReset = { selectedMonth = "ALL" }
+                    )
+                } else {
+                    item {
+                        val activeTitle = currentTitle ?: "Report"
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    val res = if (selectedReport == "STATEMENTS") {
+                                        ExportManager.exportFinancialStatementsPdfAndShare(
+                                            context = context,
+                                            shop = state.activeShop,
+                                            reportTitle = if (selectedMonth == "ALL") "Financial Statements" else "Financial Statements ($selectedMonthLabel)",
+                                            sections = statementSections
+                                        )
+                                    } else {
+                                        ExportManager.exportReportPdfAndShare(
+                                            context = context,
+                                            shopName = state.activeShop.shopName,
+                                            reportTitle = activeTitle,
+                                            headers = headers,
+                                            rows = rows,
+                                            filterSummary = "Month: $selectedMonthLabel"
+                                        )
+                                    }
+                                    res.onFailure { err ->
+                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).testTag("export_pdf_button")
+                            ) {
+                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export PDF")
                             }
-                            res.onFailure { err ->
-                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            OutlinedButton(
+                                onClick = {
+                                    ExportManager.exportCsvAndShare(context, activeTitle, headers, rows).onFailure { err ->
+                                        Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).testTag("export_csv_button")
+                            ) {
+                                Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export CSV")
                             }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).testTag("export_pdf_button")
-                    ) {
-                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export PDF")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            ExportManager.exportCsvAndShare(context, currentTitle, headers, rows).onFailure { err ->
-                                Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).testTag("export_csv_button")
-                    ) {
-                        Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Export CSV")
+                        }
                     }
                 }
             }
 
-            if (selectedReport == "STATEMENTS") {
-                if (filteredStatementSections.isEmpty()) {
-                    item {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = CardDefaults.outlinedCardBorder(),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                "No financial statement rows match your search filter.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        }
-                    }
-                } else {
-                    items(filteredStatementSections, key = { it.first }) { (secTitle, secRows) ->
+            if (selectedReport == null || selectedReport == "STOCK_REPORT" || selectedReport == "INVENTORY_MOVEMENT") {
+                // Rendered above
+            } else if (selectedReport == "STATEMENTS") {
+                items(statementSections, key = { it.first }) { (secTitle, secRows) ->
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = CardDefaults.outlinedCardBorder(),
@@ -593,7 +990,7 @@ fun ReportsScreen(
                                             ExportManager.exportFinancialStatementsPdfAndShare(
                                                 context = context,
                                                 shop = state.activeShop,
-                                                reportTitle = secTitle,
+                                                reportTitle = if (selectedMonth == "ALL") secTitle else "$secTitle ($selectedMonthLabel)",
                                                 sections = listOf(secTitle to secRows)
                                             ).onFailure { err ->
                                                 Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
@@ -626,31 +1023,114 @@ fun ReportsScreen(
                             }
                         }
                     }
-                }
             } else {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = CardDefaults.outlinedCardBorder(),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("$currentTitle (${rows.size} rows)", style = MaterialTheme.typography.titleMedium)
-                            HorizontalDivider()
-                            if (rows.isEmpty()) {
-                                Text("No records match the selected report filter.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            } else {
-                                rows.take(30).forEach { row ->
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(row.take(2).joinToString(" • "), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                            Text(row.lastOrNull() ?: "", style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily))
+                        Text(currentTitle ?: "Report", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${rows.size} ${if (rows.size == 1) "record" else "records"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                if (rows.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Filled.Assessment,
+                            title = "No matching records",
+                            subtitle = "Adjust your month filter or choose another report from the dropdown."
+                        )
+                    }
+                } else {
+                    itemsIndexed(rows) { idx, row ->
+                        val primaryTitle = row.firstOrNull().orEmpty()
+                        val secondaryTitle = row.getOrNull(1).orEmpty()
+                        val trailingHeader = headers.lastOrNull().orEmpty()
+                        val trailingValue = row.lastOrNull().orEmpty()
+                        val middlePairs = if (row.size > 3) {
+                            row.subList(2, row.lastIndex).mapIndexed { i, v ->
+                                (headers.getOrNull(i + 2) ?: "") to v
+                            }.filter { it.second.isNotBlank() }
+                        } else emptyList()
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            shadowElevation = 1.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = primaryTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        if (secondaryTitle.isNotBlank()) {
+                                            Text(
+                                                text = secondaryTitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
-                                        if (row.size > 3) {
-                                            Text(row.drop(2).dropLast(1).joinToString(" | "), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        if (trailingHeader.isNotBlank()) {
+                                            Text(
+                                                text = trailingHeader,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        Text(
+                                            text = trailingValue,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (middlePairs.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        middlePairs.forEach { (colLabel, colVal) ->
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (colLabel.isNotBlank()) "$colLabel: $colVal" else colVal,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
