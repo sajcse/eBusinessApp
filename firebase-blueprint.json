@@ -1,0 +1,353 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active shop preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching path parameter" },
+        "email": { "type": "string", "description": "User email address" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "activeShopId": { "type": "string", "description": "Currently active shop document ID" },
+        "activeRole": { "type": "string", "enum": ["ADMIN", "SHOP_MANAGER", "SALESPERSON", "ACCOUNTANT"] },
+        "language": { "type": "string", "enum": ["EN", "BN"] },
+        "darkMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "email", "displayName", "activeShopId", "activeRole", "language", "darkMode", "createdAt", "updatedAt"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Shop configuration and multi-shop tenant boundary",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "currencyCode": { "type": "string" },
+        "currencySymbol": { "type": "string" },
+        "timezone": { "type": "string" },
+        "invoicePrefix": { "type": "string" },
+        "defaultVatRateBps": { "type": "integer" },
+        "allowNegativeStock": { "type": "boolean" },
+        "requireExpenseApproval": { "type": "boolean" },
+        "financialYear": { "type": "string" },
+        "fiscalLockEpochMs": { "type": "integer" },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "shopName", "address", "phone", "currencyCode", "currencySymbol", "timezone", "invoicePrefix", "defaultVatRateBps", "allowNegativeStock", "requireExpenseApproval", "financialYear", "fiscalLockEpochMs", "seeded", "createdAt", "updatedAt"]
+    },
+    "ProductCategory": {
+      "title": "ProductCategory",
+      "description": "Product category master",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "name", "description", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory product master with weighted average cost in paisa",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "barcode": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "categoryName": { "type": "string" },
+        "brand": { "type": "string" },
+        "unit": { "type": "string" },
+        "locationName": { "type": "string" },
+        "purchasePricePaisa": { "type": "integer" },
+        "salesPricePaisa": { "type": "integer" },
+        "costPricePaisa": { "type": "integer" },
+        "openingStock": { "type": "integer" },
+        "minStock": { "type": "integer" },
+        "currentStock": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "name", "sku", "barcode", "categoryId", "categoryName", "brand", "unit", "locationName", "purchasePricePaisa", "salesPricePaisa", "costPricePaisa", "openingStock", "minStock", "currentStock", "status", "createdAt", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable stock movement audit ledger",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "movementType": { "type": "string", "enum": ["OPENING", "PURCHASE_IN", "SALE_OUT", "SALE_RETURN_IN", "PURCHASE_RETURN_OUT", "ADJUSTMENT_IN", "ADJUSTMENT_OUT", "TRANSFER_IN", "TRANSFER_OUT"] },
+        "quantityDelta": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "unitCostPaisa": { "type": "integer" },
+        "totalValuePaisa": { "type": "integer" },
+        "locationFrom": { "type": "string" },
+        "locationTo": { "type": "string" },
+        "referenceType": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "note": { "type": "string" },
+        "dateEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "productId", "productName", "movementType", "quantityDelta", "balanceAfter", "unitCostPaisa", "totalValuePaisa", "locationFrom", "locationTo", "referenceType", "referenceId", "note", "dateEpochMs", "createdAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "Customer or vendor master with due balances in paisa",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "contactType": { "type": "string", "enum": ["CUSTOMER", "VENDOR"] },
+        "name": { "type": "string" },
+        "mobile": { "type": "string" },
+        "email": { "type": "string" },
+        "address": { "type": "string" },
+        "openingBalancePaisa": { "type": "integer" },
+        "creditLimitPaisa": { "type": "integer" },
+        "currentDuePaisa": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "contactType", "name", "mobile", "email", "address", "openingBalancePaisa", "creditLimitPaisa", "currentDuePaisa", "createdAt", "updatedAt"]
+    },
+    "SaleRecord": {
+      "title": "SaleRecord",
+      "description": "Sales Order / POS Invoice document",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "invoiceNumber": { "type": "string" },
+        "saleMode": { "type": "string", "enum": ["POS", "ORDER"] },
+        "status": { "type": "string", "enum": ["DRAFT", "CONFIRMED", "DELIVERED", "INVOICED", "RETURNED", "CANCELLED"] },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "dateEpochMs": { "type": "integer" },
+        "lines": { "type": "array" },
+        "subtotalPaisa": { "type": "integer" },
+        "discountPaisa": { "type": "integer" },
+        "vatPaisa": { "type": "integer" },
+        "totalPaisa": { "type": "integer" },
+        "paidPaisa": { "type": "integer" },
+        "duePaisa": { "type": "integer" },
+        "cogsPaisa": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK", "MFS", "CREDIT", "SPLIT"] },
+        "delivered": { "type": "boolean" },
+        "invoiced": { "type": "boolean" },
+        "idempotencyKey": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "invoiceNumber", "saleMode", "status", "customerId", "customerName", "dateEpochMs", "lines", "subtotalPaisa", "discountPaisa", "vatPaisa", "totalPaisa", "paidPaisa", "duePaisa", "cogsPaisa", "paymentMethod", "delivered", "invoiced", "idempotencyKey", "note", "createdAt", "updatedAt"]
+    },
+    "PurchaseRecord": {
+      "title": "PurchaseRecord",
+      "description": "Purchase Order / Receipt / Vendor Bill document",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "poNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "CONFIRMED", "PARTIAL_RECEIVED", "RECEIVED", "BILLED", "RETURNED", "CANCELLED"] },
+        "vendorId": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "dateEpochMs": { "type": "integer" },
+        "lines": { "type": "array" },
+        "subtotalPaisa": { "type": "integer" },
+        "vatPaisa": { "type": "integer" },
+        "totalPaisa": { "type": "integer" },
+        "paidPaisa": { "type": "integer" },
+        "duePaisa": { "type": "integer" },
+        "billed": { "type": "boolean" },
+        "idempotencyKey": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "poNumber", "status", "vendorId", "vendorName", "dateEpochMs", "lines", "subtotalPaisa", "vatPaisa", "totalPaisa", "paidPaisa", "duePaisa", "billed", "idempotencyKey", "note", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Immutable customer collection, vendor settlement, or internal fund transfer",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "paymentNumber": { "type": "string" },
+        "direction": { "type": "string", "enum": ["CUSTOMER_RECEIPT", "VENDOR_PAYMENT", "INTERNAL_TRANSFER"] },
+        "contactId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "referenceNumber": { "type": "string" },
+        "fromAccountCode": { "type": "string" },
+        "toAccountCode": { "type": "string" },
+        "method": { "type": "string", "enum": ["CASH", "BANK", "MFS"] },
+        "amountPaisa": { "type": "integer" },
+        "dateEpochMs": { "type": "integer" },
+        "note": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "paymentNumber", "direction", "contactId", "contactName", "referenceId", "referenceNumber", "fromAccountCode", "toAccountCode", "method", "amountPaisa", "dateEpochMs", "note", "idempotencyKey", "createdAt"]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Daily shop expense entry with approval workflow",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "expenseNumber": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "amountPaisa": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK", "MFS", "UNPAID"] },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "APPROVED", "PAID", "UNPAID", "REJECTED"] },
+        "dateEpochMs": { "type": "integer" },
+        "receiptRef": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "expenseNumber", "category", "description", "amountPaisa", "paymentMethod", "status", "dateEpochMs", "receiptRef", "idempotencyKey", "createdAt", "updatedAt"]
+    },
+    "LedgerAccount": {
+      "title": "LedgerAccount",
+      "description": "Chart of Accounts ledger item",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["ASSET", "LIABILITY", "EQUITY", "REVENUE", "EXPENSE"] },
+        "subType": { "type": "string" },
+        "balancePaisa": { "type": "integer" },
+        "systemAccount": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "code", "name", "accountType", "subType", "balancePaisa", "systemAccount", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Balanced double-entry accounting journal entry (immutable except reversal)",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "entryNumber": { "type": "string" },
+        "dateEpochMs": { "type": "integer" },
+        "referenceType": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "description": { "type": "string" },
+        "status": { "type": "string", "enum": ["POSTED", "REVERSED"] },
+        "reversedByEntryId": { "type": "string" },
+        "totalDebitPaisa": { "type": "integer" },
+        "totalCreditPaisa": { "type": "integer" },
+        "lines": { "type": "array" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "entryNumber", "dateEpochMs", "referenceType", "referenceId", "description", "status", "reversedByEntryId", "totalDebitPaisa", "totalCreditPaisa", "lines", "idempotencyKey", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only ERP audit log",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["ADMIN", "SHOP_MANAGER", "SALESPERSON", "ACCOUNTANT"] },
+        "action": { "type": "string" },
+        "module": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "actorUid", "actorRole", "action", "module", "entityId", "summary", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Shop staff member and assigned ERP role",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN", "SHOP_MANAGER", "SALESPERSON", "ACCOUNTANT"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "name", "email", "phone", "role", "active", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User account profile and active shop pointer"
+    },
+    "/users/{userId}/shops/{shopId}": {
+      "schema": "Shop",
+      "description": "Shop configuration and tenant isolation root"
+    },
+    "/users/{userId}/shops/{shopId}/categories/{categoryId}": {
+      "schema": "ProductCategory",
+      "description": "Shop product categories"
+    },
+    "/users/{userId}/shops/{shopId}/products/{productId}": {
+      "schema": "Product",
+      "description": "Shop inventory products"
+    },
+    "/users/{userId}/shops/{shopId}/stock_movements/{movementId}": {
+      "schema": "StockMovement",
+      "description": "Immutable product stock movement ledger"
+    },
+    "/users/{userId}/shops/{shopId}/contacts/{contactId}": {
+      "schema": "Contact",
+      "description": "Shop customers and vendors"
+    },
+    "/users/{userId}/shops/{shopId}/sales/{saleId}": {
+      "schema": "SaleRecord",
+      "description": "Shop POS sales and sales orders"
+    },
+    "/users/{userId}/shops/{shopId}/purchases/{purchaseId}": {
+      "schema": "PurchaseRecord",
+      "description": "Shop purchase orders, receipts, and vendor bills"
+    },
+    "/users/{userId}/shops/{shopId}/payments/{paymentId}": {
+      "schema": "PaymentRecord",
+      "description": "Immutable customer receipts, vendor payments, and fund transfers"
+    },
+    "/users/{userId}/shops/{shopId}/expenses/{expenseId}": {
+      "schema": "ExpenseRecord",
+      "description": "Shop operating expenses"
+    },
+    "/users/{userId}/shops/{shopId}/accounts/{accountId}": {
+      "schema": "LedgerAccount",
+      "description": "Shop Chart of Accounts"
+    },
+    "/users/{userId}/shops/{shopId}/journal_entries/{entryId}": {
+      "schema": "JournalEntry",
+      "description": "Balanced double-entry accounting journals"
+    },
+    "/users/{userId}/shops/{shopId}/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Immutable audit trail"
+    },
+    "/users/{userId}/shops/{shopId}/staff/{staffId}": {
+      "schema": "StaffMember",
+      "description": "Shop staff and role directory"
+    }
+  }
+}
