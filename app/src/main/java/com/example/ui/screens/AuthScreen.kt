@@ -21,11 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -61,6 +63,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.remote.attemptAutoSignIn
 import com.example.data.remote.onGoogleSignInClicked
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.RoyalBlue
@@ -68,7 +71,7 @@ import com.example.ui.theme.RoyalBlue
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
-    onEnterDemoMode: () -> Unit
+    onExploreDemo: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,11 +106,11 @@ fun AuthScreen(
                 .fillMaxSize()
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
 
             // Brand Header
             Row(
@@ -117,14 +120,14 @@ fun AuthScreen(
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color.White.copy(alpha = 0.18f),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(46.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Storefront,
                             contentDescription = "Smart Shop ERP Logo",
                             tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
@@ -136,16 +139,16 @@ fun AuthScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Mobile Retail ERP & Double-Entry Accounting (BDT ৳)",
+                        text = "Multi-Shop Retail ERP & Accounting (BDT ৳)",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = Color.White.copy(alpha = 0.88f)
                     )
                 }
             }
 
             // Generated Hero Illustration Card
             Card(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -155,11 +158,11 @@ fun AuthScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
+                        .height(160.dp)
                 )
             }
 
-            // Main Auth Card
+            // Main Sign-In & Explore Demo Card
             Card(
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -167,30 +170,31 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Run Your Entire Shop From One App",
+                        text = "Manage Your Shop Smarter",
                         style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Sign in with Google to access your cloud-synced inventory, POS invoicing, double-entry ledger, and real-time analytics.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Sign in with Google to save & sync your own shop in the cloud, or explore the full interactive demo locally.",
+                        style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AuthFeatureRow(Icons.Filled.PointOfSale, "POS & Sales Orders with PDF Invoice Sharing")
+                        AuthFeatureRow(Icons.Filled.PointOfSale, "POS & Sales Orders with Instant PDF Invoice Sharing")
                         AuthFeatureRow(Icons.Filled.Inventory2, "Weighted Average Cost & Immutable Stock Ledger")
-                        AuthFeatureRow(Icons.Filled.AccountBalance, "Balanced Double-Entry Accounting & P&L Reports")
+                        AuthFeatureRow(Icons.Filled.AccountBalance, "Balanced Double-Entry Accounting & Audit Trail")
                         AuthFeatureRow(Icons.Filled.Security, "Multi-Shop Isolation & Role-Based Access Control")
                     }
 
@@ -235,7 +239,7 @@ fun AuthScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(52.dp)
                             .testTag("google_sign_in_button")
                     ) {
                         if (isLoading) {
@@ -247,6 +251,13 @@ fun AuthScreen(
                             Spacer(Modifier.width(10.dp))
                             Text("Signing in...", style = MaterialTheme.typography.labelLarge)
                         } else {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDone,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Sign in with Google",
                                 style = MaterialTheme.typography.titleMedium,
@@ -270,36 +281,42 @@ fun AuthScreen(
                     }
 
                     OutlinedButton(
-                        onClick = onEnterDemoMode,
+                        onClick = onExploreDemo,
                         enabled = !isLoading,
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, AmberWarning.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = AmberWarning.copy(alpha = 0.08f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("demo_mode_button")
+                            .height(50.dp)
+                            .testTag("explore_demo_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = Icons.Filled.Visibility,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
+                            tint = AmberWarning,
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Explore Demo (No Sign-In)",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
                     Text(
-                        text = "Try all ERP features with sample Dhaka retail data first — sign in with Google anytime to save & sync your own shop.",
+                        text = "Preview Dhaka Smart Mart locally with sample products, POS, purchases, inventory & accounting — no account required.",
                         style = MaterialTheme.typography.labelSmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

@@ -355,7 +355,7 @@ class ErpViewModel(
                 ?: tradeRepo!!.deleteSales(s.activeShop, s.activeRole, saleIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count sale transaction(s) — logged in Audit Trail")
+                showSnackbar("Deleted $count sale transaction(s)")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete sales")
             }
@@ -403,7 +403,7 @@ class ErpViewModel(
                 ?: tradeRepo!!.deletePurchases(s.activeShop, s.activeRole, purchaseIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count purchase transaction(s) — logged in Audit Trail")
+                showSnackbar("Deleted $count purchase transaction(s)")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete purchases")
             }
@@ -489,7 +489,7 @@ class ErpViewModel(
         receiptRef: String,
         paymentMethod: String,
         reason: String = ""
-    ) = runAction("Expense updated — logged in Audit Trail") {
+    ) = runAction("Expense updated") {
         val s = _uiState.value
         demoSandbox?.updateExpense(expenseId, description, receiptRef, paymentMethod, reason)
             ?: financeRepo!!.updateExpense(s.activeShop, s.activeRole, expenseId, description, receiptRef, paymentMethod, reason)
@@ -503,7 +503,7 @@ class ErpViewModel(
                 ?: financeRepo!!.deleteExpenses(s.activeShop, s.activeRole, expenseIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count expense record(s) — logged in Audit Trail")
+                showSnackbar("Deleted $count expense record(s)")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete expenses")
             }
@@ -517,7 +517,7 @@ class ErpViewModel(
                 ?: financeRepo!!.postManualJournal(s.activeShop, s.activeRole, debitCode, creditCode, amountPaisa, description)
         }
 
-    fun reverseJournalEntry(entry: JournalEntry) = runAction("Journal entry reversed — logged in Audit Trail") {
+    fun reverseJournalEntry(entry: JournalEntry) = runAction("Journal entry reversed with mirror entry") {
         val s = _uiState.value
         demoSandbox?.reverseJournalEntry(entry)
             ?: financeRepo!!.reverseJournalEntry(s.activeShop, s.activeRole, entry)
@@ -531,7 +531,7 @@ class ErpViewModel(
                 ?: financeRepo!!.deleteJournalEntries(s.activeShop, s.activeRole, entryIds, reason)
             res.onSuccess { count ->
                 if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count journal entry(ies) — logged in Audit Trail")
+                showSnackbar("Deleted $count journal entry(ies) & rolled back balances")
             }.onFailure { err ->
                 showSnackbar(err.localizedMessage ?: "Failed to delete journal entries")
             }
@@ -563,13 +563,13 @@ class ErpViewModel(
         }
 
     fun renameLedgerAccount(accountId: String, newName: String, reason: String = "") =
-        runAction("Ledger account renamed — logged in Audit Trail") {
+        runAction("Ledger account renamed") {
             val s = _uiState.value
             demoSandbox?.renameLedgerAccount(accountId, newName, reason)
                 ?: financeRepo!!.renameLedgerAccount(s.activeShop, s.activeRole, accountId, newName, reason)
         }
 
-    fun deleteLedgerAccount(accountId: String, reason: String = "") = runAction("Ledger account removed — logged in Audit Trail") {
+    fun deleteLedgerAccount(accountId: String, reason: String = "") = runAction("Ledger account removed") {
         val s = _uiState.value
         demoSandbox?.deleteLedgerAccount(accountId, reason)
             ?: financeRepo!!.deleteLedgerAccount(s.activeShop, s.activeRole, accountId, reason)
@@ -713,6 +713,17 @@ class ErpViewModel(
         active: Boolean
     ) = runAction("Staff member updated") {
         val s = _uiState.value
+        val target = s.staff.firstOrNull { it.id == staffId }
+        if (target != null && UserRole.fromRaw(target.role) == UserRole.ADMIN && target.active) {
+            val otherActiveAdmins = s.staff.count {
+                it.id != staffId && UserRole.fromRaw(it.role) == UserRole.ADMIN && it.active
+            }
+            if ((staffRole != UserRole.ADMIN || !active) && otherActiveAdmins < 1) {
+                return@runAction Result.failure(
+                    IllegalStateException("Minimum 1 active Admin is required. Assign another Admin before changing or deactivating this account.")
+                )
+            }
+        }
         demoSandbox?.updateStaff(staffId, name, email, phone, staffRole, active)
             ?: financeRepo!!.updateStaffMember(s.activeShop.id, s.activeRole, staffId, name, email, phone, staffRole, active, s.activeShop.rolePermissions)
     }
@@ -720,6 +731,17 @@ class ErpViewModel(
     fun deleteStaffMember(staffId: String, staffName: String) =
         runAction("Staff member removed") {
             val s = _uiState.value
+            val target = s.staff.firstOrNull { it.id == staffId }
+            if (target != null && UserRole.fromRaw(target.role) == UserRole.ADMIN && target.active) {
+                val otherActiveAdmins = s.staff.count {
+                    it.id != staffId && UserRole.fromRaw(it.role) == UserRole.ADMIN && it.active
+                }
+                if (otherActiveAdmins < 1) {
+                    return@runAction Result.failure(
+                        IllegalStateException("Minimum 1 active Admin is required. Cannot remove the last active Admin.")
+                    )
+                }
+            }
             demoSandbox?.deleteStaff(staffId, staffName)
                 ?: financeRepo!!.deleteStaffMember(s.activeShop.id, s.activeRole, staffId, staffName, s.activeShop.rolePermissions)
         }

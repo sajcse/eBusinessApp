@@ -8,9 +8,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,15 +34,12 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RestartAlt
@@ -53,22 +53,25 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,30 +82,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.ExpenseRecord
 import com.example.data.model.JournalEntry
 import com.example.data.model.LedgerAccount
 import com.example.data.remote.ExportManager
 import com.example.domain.AccountType
-import com.example.domain.AuditTrailEngine
 import com.example.domain.ChartOfAccountsDefaults
+import com.example.domain.DashboardPeriod
 import com.example.domain.ErpStrings
 import com.example.domain.ExpenseStatus
+import com.example.domain.InventoryReportEngine
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
-import com.example.ui.components.AuditTrailCard
-import com.example.ui.components.DeletionTargetPreview
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.PreDeletionAuditDialog
 import com.example.ui.components.StatusPill
-import com.example.ui.components.TransactionAuditHistoryDialog
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
@@ -120,14 +123,12 @@ fun MoreHubScreen(
 ) {
     val lang = state.language
     val itemsList = listOf(
-        Triple("accounting", ErpStrings.accounting(lang), "Chart of Accounts, Journals, Statements & Audit Trail") to (Icons.Filled.AccountBalance to RoyalBlue),
+        Triple("accounting", ErpStrings.accounting(lang), "Chart of Accounts (Add/Remove), Journals, P&L & Balance Sheet") to (Icons.Filled.AccountBalance to RoyalBlue),
         Triple("expenses", ErpStrings.expenses(lang), "Daily Shop Expenses, Categories, Custom Payments & Approvals") to (Icons.AutoMirrored.Filled.ReceiptLong to CrimsonAlert),
         Triple("reports", ErpStrings.reports(lang), "Stock Report, Inventory Movement, Sales, Purchase, Statements & PDF") to (Icons.Filled.Analytics to EmeraldSuccess),
         Triple("customers", ErpStrings.customers(lang), "Customer Statements, Credit Limits & Due Collection") to (Icons.Filled.Groups to CobaltBlue),
         Triple("vendors", ErpStrings.vendors(lang), "Vendor Statements, Payables & Due Settlement") to (Icons.Filled.LocalShipping to AmberWarning),
-        Triple("shop_creation", ErpStrings.shopCreation(lang), "Create New Shops, Switch Branches, Tax, Payment Methods, Units & Locations") to (Icons.Filled.Storefront to RoyalBlue),
-        Triple("user_access", ErpStrings.userAccess(lang), "Role Permissions, Module-Wise Delete Access & Staff Accounts") to (Icons.Filled.AdminPanelSettings to CrimsonAlert),
-        Triple("settings", ErpStrings.settings(lang), "Language, Dark Mode, Audit Trail, Backup & Account Session") to (Icons.Filled.Settings to IndigoAccent)
+        Triple("settings", ErpStrings.settings(lang), "Shops, User Access, Language, Dark Mode, Backup & Account") to (Icons.Filled.Settings to IndigoAccent)
     )
 
     LazyColumn(
@@ -189,32 +190,20 @@ fun AccountingScreen(
     onReverseJournal: (JournalEntry) -> Unit,
     onTransferFunds: (fromMethodCode: String, toMethodCode: String, amountPaisa: Long, note: String) -> Unit,
     onAddAccount: (code: String, name: String, accountType: AccountType, subType: String) -> Unit,
-    onRenameAccount: (accountId: String, newName: String, reason: String) -> Unit,
-    onDeleteAccount: (accountId: String, reason: String) -> Unit,
-    onDeleteJournals: (List<String>, String) -> Unit
+    onRenameAccount: (accountId: String, newName: String, reason: String) -> Unit = { _, _, _ -> },
+    onDeleteAccount: (accountId: String) -> Unit,
+    onDeleteJournals: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
-    val canManageAccounting = PermissionGuard.hasPermission(state.activeRole, Permission.MANAGE_ACCOUNTING, state.activeShop.rolePermissions)
     val canDeleteAccounting = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_ACCOUNTING, state.activeShop.rolePermissions)
     var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
-    LaunchedEffect(initialTab) {
-        tab = initialTab.coerceIn(0, 3)
-    }
     var showJournalDialog by remember { mutableStateOf(false) }
     var showTransferDialog by remember { mutableStateOf(false) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
-    var accountPendingRename by remember { mutableStateOf<LedgerAccount?>(null) }
     var accountPendingDelete by remember { mutableStateOf<LedgerAccount?>(null) }
     var blockedDeleteAccount by remember { mutableStateOf<LedgerAccount?>(null) }
-    var historyAccount by remember { mutableStateOf<LedgerAccount?>(null) }
-    var historyJournal by remember { mutableStateOf<JournalEntry?>(null) }
-
-    // Audit Trail Tab filters
-    var auditSearchQuery by remember { mutableStateOf("") }
-    var auditChangeFilter by remember { mutableStateOf("ALL") }
-    var auditModuleFilter by remember { mutableStateOf("ALL") }
 
     val sortedAccounts = remember(state.accounts) {
         state.accounts.sortedWith(compareBy<LedgerAccount> { it.systemAccount }.thenBy { it.code })
@@ -275,11 +264,11 @@ fun AccountingScreen(
                 }
             }
         )
-        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Accounts") }, modifier = Modifier.testTag("accounting_tab_accounts"))
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Journals") }, modifier = Modifier.testTag("accounting_tab_journals"))
-            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Statements") }, modifier = Modifier.testTag("accounting_tab_statements"))
-            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Audit Trail") }, modifier = Modifier.testTag("accounting_tab_audit_trail"))
+        TabRow(selectedTabIndex = tab) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Accounts", maxLines = 1) })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Journals", maxLines = 1) })
+            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Statements", maxLines = 1) })
+            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Audit", maxLines = 1) })
         }
 
         when (tab) {
@@ -327,36 +316,12 @@ fun AccountingScreen(
                                 }
                                 Text("${acct.accountType} (${acct.subType})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     MoneyUtils.formatBdt(acct.balancePaisa, lang),
                                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
                                     color = if (acct.balancePaisa >= 0L) MaterialTheme.colorScheme.onSurface else CrimsonAlert
                                 )
-                                IconButton(
-                                    onClick = { historyAccount = acct },
-                                    modifier = Modifier.size(40.dp).testTag("history_account_${acct.code}")
-                                ) {
-                                    Icon(
-                                        Icons.Filled.History,
-                                        contentDescription = "Audit history for ${acct.name}",
-                                        tint = CobaltBlue,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                }
-                                if (canManageAccounting) {
-                                    IconButton(
-                                        onClick = { accountPendingRename = acct },
-                                        modifier = Modifier.size(40.dp).testTag("edit_account_${acct.code}")
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Edit,
-                                            contentDescription = "Rename ${acct.name}",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
                                 if (canDeleteAccounting) {
                                     IconButton(
                                         onClick = {
@@ -539,22 +504,14 @@ fun AccountingScreen(
                                         Text("${je.entryNumber} • ${je.referenceType}", style = MaterialTheme.typography.titleSmall)
                                         Text(je.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         StatusPill(je.status, statusColorFor(je.status))
-                                        if (!journalSelectionMode) {
+                                        if (!journalSelectionMode && canDeleteAccounting) {
                                             IconButton(
-                                                onClick = { historyJournal = je },
-                                                modifier = Modifier.size(36.dp).testTag("history_journal_${je.id}")
+                                                onClick = { pendingDeleteJournalIds = listOf(je.id) },
+                                                modifier = Modifier.size(36.dp).testTag("delete_journal_${je.id}")
                                             ) {
-                                                Icon(Icons.Filled.History, contentDescription = "View Journal Audit History", tint = CobaltBlue, modifier = Modifier.size(18.dp))
-                                            }
-                                            if (canDeleteAccounting) {
-                                                IconButton(
-                                                    onClick = { pendingDeleteJournalIds = listOf(je.id) },
-                                                    modifier = Modifier.size(36.dp).testTag("delete_journal_${je.id}")
-                                                ) {
-                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete Journal", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
-                                                }
+                                                Icon(Icons.Filled.Delete, contentDescription = "Delete Journal", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
@@ -685,210 +642,43 @@ fun AccountingScreen(
                 }
             }
             3 -> {
-                val allAccountingLogs = remember(state.auditLogs) {
-                    AuditTrailEngine.filterAuditLogs(state.auditLogs, accountingOnly = true)
-                }
-                val filteredAuditLogs = remember(state.auditLogs, auditChangeFilter, auditModuleFilter, auditSearchQuery) {
-                    AuditTrailEngine.filterAuditLogs(
-                        logs = state.auditLogs,
-                        changeTypeFilter = auditChangeFilter,
-                        moduleFilter = auditModuleFilter,
-                        searchQuery = auditSearchQuery,
-                        accountingOnly = true
-                    )
-                }
-                val auditSummary = remember(allAccountingLogs) {
-                    AuditTrailEngine.summarize(allAccountingLogs)
-                }
-                val changeTypeOptions = listOf(
-                    "ALL" to "All Changes",
-                    "DELETED" to "Deletions",
-                    "MODIFIED" to "Modifications",
-                    "REVERSED" to "Reversals",
-                    "CREATED" to "Creations"
-                )
-                val moduleOptions = listOf(
-                    "ALL" to "All Modules",
-                    "ACCOUNTING" to "Accounting",
-                    "EXPENSES" to "Expenses",
-                    "SALES" to "Sales",
-                    "PURCHASE" to "Purchase"
-                )
-                val selectedChangeLabel = changeTypeOptions.firstOrNull { it.first == auditChangeFilter }?.second ?: "All Changes"
-                val selectedModuleLabel = moduleOptions.firstOrNull { it.first == auditModuleFilter }?.second ?: "All Modules"
-                val hasAuditFilters = auditChangeFilter != "ALL" || auditModuleFilter != "ALL" || auditSearchQuery.isNotBlank()
-
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // 1. Audit Trail Executive Summary Banner + PDF Export
-                    item(key = "audit_summary_banner") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Immutable Accounting Audit Trail",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White
-                                            )
-                                            Text(
-                                                text = "Every deletion, edit & reversal is permanently logged",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White.copy(alpha = 0.82f)
-                                            )
-                                        }
-                                        Surface(
-                                            onClick = {
-                                                val subtitle = "$selectedChangeLabel • $selectedModuleLabel" +
-                                                    if (auditSearchQuery.isNotBlank()) " • Query: ${auditSearchQuery.trim()}" else ""
-                                                ExportManager.exportAuditTrailPdfAndShare(
-                                                    context = context,
-                                                    shop = state.activeShop,
-                                                    logs = filteredAuditLogs,
-                                                    filterSubtitle = subtitle
-                                                ).onFailure { err ->
-                                                    Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = Color.White,
-                                            modifier = Modifier.testTag("export_audit_trail_pdf_button")
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                            ) {
-                                                Icon(Icons.Filled.PictureAsPdf, contentDescription = "Export Audit Trail PDF", tint = RoyalBlue, modifier = Modifier.size(15.dp))
-                                                Text("PDF", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = RoyalBlue)
-                                            }
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        AuditStatChip("Total", auditSummary.totalEvents.toString(), Modifier.weight(1f))
-                                        AuditStatChip("Deleted", auditSummary.deletions.toString(), Modifier.weight(1f), highlight = auditSummary.deletions > 0)
-                                        AuditStatChip("Modified", auditSummary.modifications.toString(), Modifier.weight(1f))
-                                        AuditStatChip("Reversed", auditSummary.reversals.toString(), Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. Search Input
-                    item(key = "audit_search") {
-                        OutlinedTextField(
-                            value = auditSearchQuery,
-                            onValueChange = { auditSearchQuery = it },
-                            placeholder = { Text("Search ref #, action, snapshot, reason...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search audit logs") },
-                            trailingIcon = {
-                                if (auditSearchQuery.isNotBlank()) {
-                                    IconButton(onClick = { auditSearchQuery = "" }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("audit_trail_search_input")
+                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item {
+                        Text(
+                            "Accounting & System Audit Trail (${state.auditLogs.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-
-                    // 3. Compact 1-Line Filter Row: Change Type + Module
-                    item(key = "audit_filters") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ReportFilterDropdown(
-                                label = "Change Type",
-                                selectedValue = selectedChangeLabel,
-                                icon = Icons.Filled.FilterList,
-                                options = changeTypeOptions,
-                                selectedKey = auditChangeFilter,
-                                isActive = auditChangeFilter != "ALL",
-                                onSelect = { auditChangeFilter = it },
-                                testTag = "audit_change_type_filter",
-                                compact = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            ReportFilterDropdown(
-                                label = "Module",
-                                selectedValue = selectedModuleLabel,
-                                icon = Icons.Filled.Category,
-                                options = moduleOptions,
-                                selectedKey = auditModuleFilter,
-                                isActive = auditModuleFilter != "ALL",
-                                onSelect = { auditModuleFilter = it },
-                                testTag = "audit_module_filter",
-                                compact = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    // 4. List Header + Reset
-                    item(key = "audit_list_header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Audit Events (${filteredAuditLogs.size} of ${allAccountingLogs.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (hasAuditFilters) {
-                                TextButton(
-                                    onClick = {
-                                        auditChangeFilter = "ALL"
-                                        auditModuleFilter = "ALL"
-                                        auditSearchQuery = ""
-                                    },
-                                    modifier = Modifier.testTag("audit_trail_reset_filters")
-                                ) {
-                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(3.dp))
-                                    Text("Reset")
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. Audit Event Cards
-                    if (filteredAuditLogs.isEmpty()) {
-                        item(key = "audit_empty") {
+                    if (state.auditLogs.isEmpty()) {
+                        item {
                             EmptyStateCard(
-                                icon = Icons.Filled.History,
-                                title = "No matching audit records",
-                                subtitle = "All deletions, modifications, reversals, and creations of accounting transactions appear here automatically."
+                                Icons.Filled.AccountBalance,
+                                "No audit logs yet",
+                                "Every transaction, edit, and deletion is recorded here."
                             )
                         }
                     } else {
-                        items(filteredAuditLogs, key = { it.id }) { log ->
-                            AuditTrailCard(log = log)
+                        items(state.auditLogs, key = { it.id }) { log ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = CardDefaults.outlinedCardBorder(),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("${log.module} • ${log.action}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        StatusPill(log.actorRole, CobaltBlue)
+                                    }
+                                    Text(log.summary, style = MaterialTheme.typography.bodySmall)
+                                    if (log.reason.isNotBlank()) {
+                                        Text("Reason: ${log.reason}", style = MaterialTheme.typography.labelSmall, color = RoyalBlue)
+                                    }
+                                    log.createdAt?.toDate()?.time?.let { t ->
+                                        Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
                         }
                     }
                     item { Spacer(Modifier.height(24.dp)) }
@@ -945,115 +735,25 @@ fun AccountingScreen(
         )
     }
 
-    // Rename Ledger Account Dialog (Auditable Modification)
-    accountPendingRename?.let { target ->
-        var newName by remember(target.id) { mutableStateOf(target.name) }
-        var reason by remember(target.id) { mutableStateOf("") }
+    // Confirm Delete Ledger Account (only when 0 transactions & 0 balance)
+    accountPendingDelete?.let { target ->
         AlertDialog(
-            onDismissRequest = { accountPendingRename = null },
-            title = { Text("Rename Account ${target.code}") },
+            onDismissRequest = { accountPendingDelete = null },
+            title = { Text("Delete Account ${target.code}?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Current: ${target.code} • ${target.name} (${target.accountType}/${target.subType})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text("New Account Name *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("rename_account_name_input")
-                    )
-                    OutlinedTextField(
-                        value = reason,
-                        onValueChange = { if (it.length <= 240) reason = it },
-                        label = { Text("Modification Reason (Audit Trail)") },
-                        placeholder = { Text("e.g., Standardize bank account name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("rename_account_reason_input")
-                    )
-                }
+                Text("Permanently remove '${target.name}' from the Chart of Accounts? This account has zero transactions and a ৳0.00 balance.")
             },
             confirmButton = {
                 Button(
-                    enabled = newName.trim().isNotBlank() && newName.trim() != target.name,
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
                     onClick = {
-                        onRenameAccount(target.id, newName.trim(), reason.trim())
-                        accountPendingRename = null
+                        onDeleteAccount(target.id)
+                        accountPendingDelete = null
                     },
-                    modifier = Modifier.testTag("confirm_rename_account_button")
-                ) { Text("Save Change") }
+                    modifier = Modifier.testTag("confirm_delete_account_button")
+                ) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { accountPendingRename = null }) { Text("Cancel") } }
-        )
-    }
-
-    // Per-Account Audit History Viewer
-    historyAccount?.let { target ->
-        val relatedLogs = remember(state.auditLogs, target.id, target.code) {
-            AuditTrailEngine.historyForEntities(
-                auditLogs = state.auditLogs,
-                entityIds = setOf(target.id),
-                entityRefs = setOf(target.code, target.name)
-            )
-        }
-        TransactionAuditHistoryDialog(
-            title = "Account ${target.code} History",
-            subtitle = "${target.name} • Balance ${MoneyUtils.formatBdt(target.balancePaisa, lang)}",
-            historyLogs = relatedLogs,
-            emptyFallbackProvenance = AuditTrailEngine.accountSnapshot(target),
-            onDismiss = { historyAccount = null }
-        )
-    }
-
-    // Per-Journal Audit History Viewer
-    historyJournal?.let { target ->
-        val relatedLogs = remember(state.auditLogs, target.id, target.entryNumber, target.referenceId) {
-            AuditTrailEngine.historyForEntities(
-                auditLogs = state.auditLogs,
-                entityIds = setOfNotNull(target.id, target.referenceId.takeIf { it.isNotBlank() }),
-                entityRefs = setOf(target.entryNumber)
-            )
-        }
-        TransactionAuditHistoryDialog(
-            title = "${target.entryNumber} History",
-            subtitle = "${target.referenceType} • ${MoneyUtils.formatBdt(target.totalDebitPaisa, lang)}",
-            historyLogs = relatedLogs,
-            emptyFallbackProvenance = "${AuditTrailEngine.journalSnapshot(target)} • Posted ${MoneyUtils.formatDateTime(target.dateEpochMs)}",
-            onDismiss = { historyJournal = null }
-        )
-    }
-
-    // Pre-Deletion Audit Gate for Ledger Account (only when 0 transactions & 0 balance)
-    accountPendingDelete?.let { target ->
-        val relatedLogs = remember(state.auditLogs, target.id, target.code) {
-            AuditTrailEngine.historyForEntities(
-                auditLogs = state.auditLogs,
-                entityIds = setOf(target.id),
-                entityRefs = setOf(target.code, target.name)
-            )
-        }
-        PreDeletionAuditDialog(
-            title = "Delete Account ${target.code}?",
-            impactSummary = "Permanently removes '${target.name}' from the Chart of Accounts. This account has zero transactions and a ৳0.00 balance. A permanent DELETED snapshot will be saved in the Audit Trail.",
-            targets = listOf(
-                DeletionTargetPreview(
-                    id = target.id,
-                    refLabel = "${target.code} • ${target.name}",
-                    subtitle = "${target.accountType} (${target.subType}) • ${if (target.systemAccount) "System Account" else "Custom Account"}",
-                    amountLabel = MoneyUtils.formatBdt(target.balancePaisa, lang)
-                )
-            ),
-            historyLogs = relatedLogs,
-            fallbackProvenance = AuditTrailEngine.accountSnapshot(target),
-            confirmButtonTestTag = "confirm_delete_account_button",
-            onDismiss = { accountPendingDelete = null },
-            onConfirmDelete = { reason ->
-                onDeleteAccount(target.id, reason)
-                accountPendingDelete = null
-            }
+            dismissButton = { TextButton(onClick = { accountPendingDelete = null }) { Text("Cancel") } }
         )
     }
 
@@ -1071,43 +771,27 @@ fun AccountingScreen(
         )
     }
 
-    // Pre-Deletion Audit Gate for Single / Bulk Journal Entries
+    // Confirm Single / Bulk Journal Deletion
     if (pendingDeleteJournalIds.isNotEmpty()) {
-        val targetJournals = remember(state.journalEntries, pendingDeleteJournalIds) {
-            state.journalEntries.filter { it.id in pendingDeleteJournalIds }
-        }
-        val relatedHistory = remember(state.auditLogs, targetJournals) {
-            AuditTrailEngine.historyForEntities(
-                auditLogs = state.auditLogs,
-                entityIds = targetJournals.map { it.id }.toSet() + targetJournals.mapNotNull { it.referenceId.takeIf(String::isNotBlank) }.toSet(),
-                entityRefs = targetJournals.map { it.entryNumber }.toSet()
-            )
-        }
-        val previews = remember(targetJournals, lang) {
-            targetJournals.map { je ->
-                DeletionTargetPreview(
-                    id = je.id,
-                    refLabel = "${je.entryNumber} • ${je.referenceType}",
-                    subtitle = "${je.description.ifBlank { "Journal Entry" }} • ${MoneyUtils.formatDateTime(je.dateEpochMs)}",
-                    amountLabel = MoneyUtils.formatBdt(je.totalDebitPaisa, lang),
-                    impactNote = "Rolls back ${je.lines.size} ledger line(s): ${AuditTrailEngine.journalLinesSummary(je.lines).take(110)}"
-                )
-            }
-        }
-        PreDeletionAuditDialog(
-            title = "Delete ${pendingDeleteJournalIds.size} Journal Entry(ies)?",
-            impactSummary = "Deleting posted journal entries automatically rolls back their debit/credit impact on ledger account balances so the Trial Balance remains balanced. Every deleted entry and its full lines will be archived in the Audit Trail.",
-            targets = previews,
-            historyLogs = relatedHistory,
-            fallbackProvenance = targetJournals.firstOrNull()?.let { AuditTrailEngine.journalSnapshot(it) } ?: "Posted journal entry",
-            confirmButtonTestTag = "confirm_delete_journals_button",
-            onDismiss = { pendingDeleteJournalIds = emptyList() },
-            onConfirmDelete = { reason ->
-                onDeleteJournals(pendingDeleteJournalIds, reason)
-                selectedJournalIds = selectedJournalIds - pendingDeleteJournalIds.toSet()
-                if (selectedJournalIds.isEmpty()) journalSelectionMode = false
-                pendingDeleteJournalIds = emptyList()
-            }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteJournalIds = emptyList() },
+            title = { Text("Delete ${pendingDeleteJournalIds.size} Journal Entry(ies)?") },
+            text = {
+                Text("Deleting posted journal entries automatically rolls back their debit/credit impact on ledger account balances so the Trial Balance remains balanced.")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
+                    onClick = {
+                        onDeleteJournals(pendingDeleteJournalIds)
+                        selectedJournalIds = selectedJournalIds - pendingDeleteJournalIds.toSet()
+                        if (selectedJournalIds.isEmpty()) journalSelectionMode = false
+                        pendingDeleteJournalIds = emptyList()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_journals_button")
+                ) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteJournalIds = emptyList() }) { Text("Cancel") } }
         )
     }
 
@@ -1205,24 +889,93 @@ fun ExpensesScreen(
     state: ErpUiState,
     onBack: () -> Unit,
     onCreateExpense: (category: String, desc: String, amountPaisa: Long, method: String, receiptRef: String, payNow: Boolean) -> Unit,
-    onUpdateExpense: (expenseId: String, description: String, receiptRef: String, paymentMethod: String, reason: String) -> Unit,
     onAdvanceExpense: (expenseId: String, action: String, methodCode: String) -> Unit,
-    onDeleteExpenses: (List<String>, String) -> Unit
+    onUpdateExpense: (expenseId: String, description: String, receiptRef: String, paymentMethod: String, reason: String) -> Unit = { _, _, _, _, _ -> },
+    onDeleteExpenses: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
-    val canManageExpenses = PermissionGuard.hasPermission(state.activeRole, Permission.MANAGE_EXPENSES, state.activeShop.rolePermissions)
     val canDeleteExpenses = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_EXPENSES, state.activeShop.rolePermissions)
     var showAddDialog by remember { mutableStateOf(false) }
     var payingExpense by remember { mutableStateOf<ExpenseRecord?>(null) }
-    var editingExpense by remember { mutableStateOf<ExpenseRecord?>(null) }
-    var historyExpense by remember { mutableStateOf<ExpenseRecord?>(null) }
 
     // Single & Multi-Select Delete for Expenses
     var selectionMode by remember { mutableStateOf(false) }
     var selectedExpenseIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var pendingDeleteIds by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    // Mini Dashboard & Filter State
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var monthFilter by remember { mutableStateOf("ALL") }
+    var categoryFilter by remember { mutableStateOf("ALL") }
+
+    val monthOptions = remember(state.expenses) {
+        InventoryReportEngine.collectMonthOptions(state.expenses.map { it.dateEpochMs })
+    }
+    val categoryCounts = remember(state.expenses) {
+        state.expenses
+            .groupBy { it.category.ifBlank { "General" } }
+            .mapValues { it.value.size }
+            .toList()
+            .sortedByDescending { it.second }
+    }
+    val nonRejectedExpenses = remember(state.expenses) {
+        state.expenses.filter { it.status != ExpenseStatus.REJECTED.name }
+    }
+    val todayExpenses = remember(nonRejectedExpenses) {
+        val (todayStart, todayEnd) = MoneyUtils.dateRangeForPeriod(DashboardPeriod.TODAY)
+        nonRejectedExpenses.filter { it.dateEpochMs in todayStart..todayEnd }
+    }
+    val todayExpensePaisa = remember(todayExpenses) { todayExpenses.sumOf { it.amountPaisa } }
+    val thisMonthExpensePaisa = remember(nonRejectedExpenses) {
+        val (monthStart, monthEnd) = MoneyUtils.dateRangeForPeriod(DashboardPeriod.THIS_MONTH)
+        nonRejectedExpenses.filter { it.dateEpochMs in monthStart..monthEnd }.sumOf { it.amountPaisa }
+    }
+    val paidExpenses = remember(state.expenses) { state.expenses.filter { it.status == ExpenseStatus.PAID.name } }
+    val paidExpensePaisa = remember(paidExpenses) { paidExpenses.sumOf { it.amountPaisa } }
+    val pendingExpenses = remember(state.expenses) {
+        state.expenses.filter {
+            it.status == ExpenseStatus.SUBMITTED.name ||
+                it.status == ExpenseStatus.DRAFT.name ||
+                it.status == ExpenseStatus.APPROVED.name ||
+                it.status == ExpenseStatus.UNPAID.name
+        }
+    }
+    val pendingExpensePaisa = remember(pendingExpenses) { pendingExpenses.sumOf { it.amountPaisa } }
+
+    val hasActiveFilters = searchQuery.isNotBlank() ||
+        statusFilter != "ALL" ||
+        monthFilter != "ALL" ||
+        categoryFilter != "ALL"
+
+    val filteredExpenses = remember(state.expenses, searchQuery, statusFilter, monthFilter, categoryFilter) {
+        val q = searchQuery.trim()
+        state.expenses.filter { exp ->
+            val matchStatus = when (statusFilter) {
+                "ALL" -> true
+                "PENDING" -> exp.status == ExpenseStatus.SUBMITTED.name ||
+                    exp.status == ExpenseStatus.DRAFT.name ||
+                    exp.status == ExpenseStatus.APPROVED.name ||
+                    exp.status == ExpenseStatus.UNPAID.name
+                else -> exp.status == statusFilter
+            }
+            val matchMonth = InventoryReportEngine.matchesMonth(exp.dateEpochMs, monthFilter)
+            val matchCategory = categoryFilter == "ALL" ||
+                exp.category.ifBlank { "General" }.equals(categoryFilter, ignoreCase = true)
+            val matchQuery = q.isBlank() ||
+                exp.expenseNumber.contains(q, ignoreCase = true) ||
+                exp.category.contains(q, ignoreCase = true) ||
+                exp.description.contains(q, ignoreCase = true) ||
+                exp.receiptRef.contains(q, ignoreCase = true) ||
+                exp.paymentMethod.contains(q, ignoreCase = true)
+            matchStatus && matchMonth && matchCategory && matchQuery
+        }
+    }
+    val filteredTotalPaisa = remember(filteredExpenses) {
+        filteredExpenses.filter { it.status != ExpenseStatus.REJECTED.name }.sumOf { it.amountPaisa }
+    }
 
     Scaffold(
         topBar = {
@@ -1260,9 +1013,494 @@ fun ExpensesScreen(
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // 1. Mini Dashboard Banner (Today, This Month, Paid & Pending Breakdown)
+            item(key = "expense_mini_dashboard") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth().testTag("expense_mini_dashboard")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Today's Expenses",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.82f)
+                                    )
+                                    Text(
+                                        text = MoneyUtils.formatBdt(todayExpensePaisa, lang),
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${todayExpenses.size} Today • ${state.expenses.size} Total Records",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.86f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                val isPendingSelected = statusFilter == "PENDING"
+                                Surface(
+                                    onClick = {
+                                        if (pendingExpenses.isNotEmpty()) {
+                                            statusFilter = if (isPendingSelected) "ALL" else "PENDING"
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (pendingExpenses.isNotEmpty()) {
+                                        if (isPendingSelected) Color(0xFFF59E0B).copy(alpha = 0.40f) else Color.White.copy(alpha = 0.18f)
+                                    } else {
+                                        Color(0xFF34D399).copy(alpha = 0.25f)
+                                    }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (pendingExpenses.isNotEmpty()) Color(0xFFFDE68A) else Color(0xFF34D399)
+                                                )
+                                        )
+                                        Text(
+                                            text = if (pendingExpenses.isNotEmpty()) "${pendingExpenses.size} Pending" else "All Paid",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 3-Column Mini KPI Strip (This Month, Paid, Pending — tappable to quick-filter)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        statusFilter = "ALL"
+                                        categoryFilter = "ALL"
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.13f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                                    modifier = Modifier.weight(1f).testTag("expense_kpi_month")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = MoneyUtils.formatBdt(thisMonthExpensePaisa, lang, compact = true),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "This Month",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+
+                                val paidSelected = statusFilter == ExpenseStatus.PAID.name
+                                Surface(
+                                    onClick = {
+                                        statusFilter = if (paidSelected) "ALL" else ExpenseStatus.PAID.name
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (paidSelected) Color(0xFF34D399).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.13f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (paidSelected) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.18f)
+                                    ),
+                                    modifier = Modifier.weight(1f).testTag("expense_kpi_paid")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = MoneyUtils.formatBdt(paidExpensePaisa, lang, compact = true),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color(0xFFA7F3D0),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Paid (${paidExpenses.size})",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+
+                                val pendingSelected = statusFilter == "PENDING"
+                                Surface(
+                                    onClick = {
+                                        statusFilter = if (pendingSelected) "ALL" else "PENDING"
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (pendingSelected) Color(0xFFF59E0B).copy(alpha = 0.32f) else Color.White.copy(alpha = 0.13f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (pendingSelected) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.18f)
+                                    ),
+                                    modifier = Modifier.weight(1f).testTag("expense_kpi_pending")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = MoneyUtils.formatBdt(pendingExpensePaisa, lang, compact = true),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color(0xFFFDE68A),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Pending (${pendingExpenses.size})",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Side-by-Side Search + Status Filter + Month Filter + Category Pills
+            item(key = "expenses_filter_bar") {
+                var statusMenuExpanded by remember { mutableStateOf(false) }
+                var monthMenuExpanded by remember { mutableStateOf(false) }
+
+                val statusChipText = when (statusFilter) {
+                    "ALL" -> "Status"
+                    "PENDING" -> "Pending"
+                    ExpenseStatus.PAID.name -> "Paid"
+                    ExpenseStatus.SUBMITTED.name -> "Submitted"
+                    ExpenseStatus.APPROVED.name -> "Approved"
+                    ExpenseStatus.UNPAID.name -> "Unpaid"
+                    ExpenseStatus.REJECTED.name -> "Rejected"
+                    else -> statusFilter
+                }
+                val statusAccent = when (statusFilter) {
+                    ExpenseStatus.PAID.name -> EmeraldSuccess
+                    ExpenseStatus.REJECTED.name -> CrimsonAlert
+                    "PENDING", ExpenseStatus.SUBMITTED.name, ExpenseStatus.UNPAID.name -> AmberWarning
+                    ExpenseStatus.APPROVED.name -> CobaltBlue
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val monthChipText = if (monthFilter == "ALL") {
+                    "Month"
+                } else {
+                    InventoryReportEngine.formatMonthLabel(monthFilter)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Compact Search Input
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search expenses",
+                                    tint = if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search #, category...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(RoyalBlue),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("expense_search_input")
+                                    )
+                                }
+                                if (searchQuery.isNotBlank()) {
+                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.size(22.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = "Clear search",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Compact Status Dropdown Pill
+                        Box {
+                            val isStatusActive = statusFilter != "ALL"
+                            Surface(
+                                onClick = { statusMenuExpanded = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isStatusActive) statusAccent.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isStatusActive) statusAccent else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .height(42.dp)
+                                    .testTag("expense_status_filter")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = statusChipText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isStatusActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isStatusActive) statusAccent else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Filter by status",
+                                        tint = if (isStatusActive) statusAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = statusMenuExpanded,
+                                onDismissRequest = { statusMenuExpanded = false }
+                            ) {
+                                listOf(
+                                    Triple("ALL", "All Status (${state.expenses.size})", MaterialTheme.colorScheme.onSurface),
+                                    Triple(ExpenseStatus.PAID.name, "Paid (${paidExpenses.size})", EmeraldSuccess),
+                                    Triple("PENDING", "Pending (${pendingExpenses.size})", AmberWarning),
+                                    Triple(ExpenseStatus.SUBMITTED.name, "Submitted", AmberWarning),
+                                    Triple(ExpenseStatus.APPROVED.name, "Approved", CobaltBlue),
+                                    Triple(ExpenseStatus.UNPAID.name, "Unpaid", AmberWarning),
+                                    Triple(ExpenseStatus.REJECTED.name, "Rejected", CrimsonAlert)
+                                ).forEach { (key, label, tint) ->
+                                    val selected = statusFilter == key
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = label,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (selected) tint else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            statusFilter = key
+                                            statusMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact Month Dropdown Pill
+                        Box {
+                            val isMonthActive = monthFilter != "ALL"
+                            Surface(
+                                onClick = { monthMenuExpanded = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isMonthActive) RoyalBlue.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .height(42.dp)
+                                    .testTag("expense_month_filter")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = monthChipText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isMonthActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = "Filter by month",
+                                        tint = if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = monthMenuExpanded,
+                                onDismissRequest = { monthMenuExpanded = false }
+                            ) {
+                                monthOptions.forEach { (monthKey, monthLabel) ->
+                                    val selected = monthFilter == monthKey
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                monthLabel,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        onClick = {
+                                            monthFilter = monthKey
+                                            monthMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact Scrollable Category Pills
+                    if (categoryCounts.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val allCatSelected = categoryFilter == "ALL"
+                            Surface(
+                                onClick = { categoryFilter = "ALL" },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (allCatSelected) RoyalBlue else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (allCatSelected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.testTag("expense_cat_all")
+                            ) {
+                                Text(
+                                    text = "All (${state.expenses.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (allCatSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (allCatSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                            categoryCounts.forEach { (catName, count) ->
+                                val selected = categoryFilter.equals(catName, ignoreCase = true)
+                                Surface(
+                                    onClick = { categoryFilter = if (selected) "ALL" else catName },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) RoyalBlue else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.testTag("expense_cat_${catName.lowercase().replace(" ", "_")}")
+                                ) {
+                                    Text(
+                                        text = "$catName ($count)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (selectionMode && canDeleteExpenses) {
                 item {
                     Surface(
@@ -1278,10 +1516,15 @@ fun ExpensesScreen(
                             Text("${selectedExpenseIds.size} selected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 TextButton(onClick = {
-                                    selectedExpenseIds = if (selectedExpenseIds.size == state.expenses.size) emptySet()
-                                    else state.expenses.map { it.id }.toSet()
+                                    val visibleIds = filteredExpenses.map { it.id }.toSet()
+                                    selectedExpenseIds = if (visibleIds.isNotEmpty() && visibleIds.all { it in selectedExpenseIds }) {
+                                        selectedExpenseIds - visibleIds
+                                    } else {
+                                        selectedExpenseIds + visibleIds
+                                    }
                                 }) {
-                                    Text(if (selectedExpenseIds.size == state.expenses.size) "Clear" else "Select All")
+                                    val allVisibleSelected = filteredExpenses.isNotEmpty() && filteredExpenses.all { it.id in selectedExpenseIds }
+                                    Text(if (allVisibleSelected) "Clear" else "Select All")
                                 }
                                 Button(
                                     enabled = selectedExpenseIds.isNotEmpty(),
@@ -1299,99 +1542,263 @@ fun ExpensesScreen(
                 }
             }
 
-            if (state.expenses.isEmpty()) {
+            // 3. List Header with Count + Filtered Sum + Reset
+            item(key = "expenses_list_header") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Expenses",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = if (hasActiveFilters) "${filteredExpenses.size} of ${state.expenses.size}" else "${state.expenses.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (hasActiveFilters) {
+                            Text(
+                                text = MoneyUtils.formatBdt(filteredTotalPaisa, lang, compact = true),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = CrimsonAlert
+                            )
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                TextButton(
+                                    onClick = {
+                                        searchQuery = ""
+                                        statusFilter = "ALL"
+                                        monthFilter = "ALL"
+                                        categoryFilter = "ALL"
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(26.dp).testTag("expense_reset_filters")
+                                ) {
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Total: ${MoneyUtils.formatBdt(filteredTotalPaisa, lang, compact = true)}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filteredExpenses.isEmpty()) {
                 item {
-                    EmptyStateCard(Icons.AutoMirrored.Filled.ReceiptLong, "No expenses logged", "Record shop rent, electricity, salary, or transport expenses with automatic double-entry posting.")
+                    EmptyStateCard(
+                        Icons.AutoMirrored.Filled.ReceiptLong,
+                        if (hasActiveFilters) "No matching expenses" else "No expenses logged",
+                        if (hasActiveFilters) "Try adjusting your search, status, month, or category filter."
+                        else "Record shop rent, electricity, salary, or transport expenses with automatic double-entry posting."
+                    )
                 }
             } else {
-                items(state.expenses, key = { it.id }) { exp ->
+                items(filteredExpenses, key = { it.id }) { exp ->
                     val isChecked = exp.id in selectedExpenseIds
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                            else MaterialTheme.colorScheme.surface
-                        ),
-                        border = CardDefaults.outlinedCardBorder(),
+                    val accentColor = statusColorFor(exp.status)
+                    Surface(
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().clickable(enabled = selectionMode) {
-                            selectedExpenseIds = if (isChecked) selectedExpenseIds - exp.id else selectedExpenseIds + exp.id
-                        }
+                        color = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                        else MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        shadowElevation = 1.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = selectionMode) {
+                                selectedExpenseIds = if (isChecked) selectedExpenseIds - exp.id else selectedExpenseIds + exp.id
+                            }
+                            .testTag("expense_card_${exp.id}")
                     ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                if (selectionMode) {
-                                    Checkbox(
-                                        checked = isChecked,
-                                        onCheckedChange = { checked ->
-                                            selectedExpenseIds = if (checked) selectedExpenseIds + exp.id else selectedExpenseIds - exp.id
-                                        }
-                                    )
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text("${exp.expenseNumber} • ${exp.category}", style = MaterialTheme.typography.titleSmall)
-                                    Text(exp.description.ifBlank { "No description" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    StatusPill(exp.status, statusColorFor(exp.status))
-                                    if (!selectionMode) {
-                                        IconButton(
-                                            onClick = { historyExpense = exp },
-                                            modifier = Modifier.size(36.dp).testTag("history_expense_${exp.id}")
-                                        ) {
-                                            Icon(Icons.Filled.History, contentDescription = "View Expense Audit History", tint = CobaltBlue, modifier = Modifier.size(18.dp))
-                                        }
-                                        if (canDeleteExpenses) {
-                                            IconButton(
-                                                onClick = { pendingDeleteIds = listOf(exp.id) },
-                                                modifier = Modifier.size(36.dp).testTag("delete_expense_${exp.id}")
-                                            ) {
-                                                Icon(Icons.Filled.Delete, contentDescription = "Delete Expense", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(MoneyUtils.formatDateTime(exp.dateEpochMs), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(
-                                    "${MoneyUtils.formatBdt(exp.amountPaisa, lang)} (${exp.paymentMethod})",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                    color = CrimsonAlert
-                                )
-                            }
-                            if (!selectionMode) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min)
+                        ) {
+                            // Left color-coded status accent bar (matches Sales/Purchase/Inventory cards)
+                            Box(
+                                modifier = Modifier
+                                    .width(4.dp)
+                                    .fillMaxHeight()
+                                    .background(accentColor)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                // Header Row
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    if (exp.status == ExpenseStatus.SUBMITTED.name || exp.status == ExpenseStatus.DRAFT.name) {
-                                        Button(onClick = { onAdvanceExpense(exp.id, "APPROVE", "CASH") }) { Text("Approve") }
-                                        OutlinedButton(onClick = { onAdvanceExpense(exp.id, "REJECT", "CASH") }) { Text("Reject") }
+                                    if (selectionMode) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedExpenseIds = if (checked) selectedExpenseIds + exp.id else selectedExpenseIds - exp.id
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        )
                                     }
-                                    if (exp.status == ExpenseStatus.APPROVED.name || exp.status == ExpenseStatus.UNPAID.name) {
-                                        Button(onClick = { payingExpense = exp }) { Text("Pay Expense") }
-                                    }
-                                    if (canManageExpenses && exp.status != ExpenseStatus.PAID.name && exp.status != ExpenseStatus.REJECTED.name) {
-                                        OutlinedButton(
-                                            onClick = { editingExpense = exp },
-                                            modifier = Modifier.testTag("edit_expense_${exp.id}")
-                                        ) {
-                                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Edit")
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = "${exp.expenseNumber} • ${exp.category}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = buildString {
+                                                append(MoneyUtils.formatDateTime(exp.dateEpochMs))
+                                                if (exp.receiptRef.isNotBlank()) {
+                                                    append(" • Ref: ")
+                                                    append(exp.receiptRef)
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (exp.description.isNotBlank()) {
+                                            Text(
+                                                text = exp.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
-                                    OutlinedButton(
-                                        onClick = {
-                                            ExportManager.exportExpensePdfAndShare(context, state.activeShop, exp, lang).onFailure { err ->
-                                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("pdf_expense_${exp.id}")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("PDF")
+                                        StatusPill(exp.status.replace("_", " "), accentColor)
+                                        if (!selectionMode && canDeleteExpenses) {
+                                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                                IconButton(
+                                                    onClick = { pendingDeleteIds = listOf(exp.id) },
+                                                    modifier = Modifier.size(30.dp).testTag("delete_expense_${exp.id}")
+                                                ) {
+                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete Expense", tint = CrimsonAlert, modifier = Modifier.size(17.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Compact Inline Amount & Method Strip (matches Sales/Purchase/Inventory)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(7.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        InlineAmountPair(
+                                            label = "Amount:",
+                                            value = MoneyUtils.formatBdt(exp.amountPaisa, lang),
+                                            valueColor = CrimsonAlert
+                                        )
+                                        InlineAmountPair(
+                                            label = "Method:",
+                                            value = exp.paymentMethod.ifBlank { "CASH" },
+                                            valueColor = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+
+                                // Compact Action Row
+                                if (!selectionMode) {
+                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val compactPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                                            val btnShape = RoundedCornerShape(9.dp)
+                                            if (exp.status == ExpenseStatus.SUBMITTED.name || exp.status == ExpenseStatus.DRAFT.name) {
+                                                Button(
+                                                    onClick = { onAdvanceExpense(exp.id, "APPROVE", "CASH") },
+                                                    shape = btnShape,
+                                                    contentPadding = compactPadding,
+                                                    modifier = Modifier.height(30.dp)
+                                                ) { Text("Approve", style = MaterialTheme.typography.labelMedium) }
+                                                OutlinedButton(
+                                                    onClick = { onAdvanceExpense(exp.id, "REJECT", "CASH") },
+                                                    shape = btnShape,
+                                                    contentPadding = compactPadding,
+                                                    modifier = Modifier.height(30.dp)
+                                                ) { Text("Reject", style = MaterialTheme.typography.labelMedium) }
+                                            }
+                                            if (exp.status == ExpenseStatus.APPROVED.name || exp.status == ExpenseStatus.UNPAID.name) {
+                                                Button(
+                                                    onClick = { payingExpense = exp },
+                                                    shape = btnShape,
+                                                    contentPadding = compactPadding,
+                                                    modifier = Modifier.height(30.dp)
+                                                ) { Text("Pay Expense", style = MaterialTheme.typography.labelMedium) }
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    ExportManager.exportExpensePdfAndShare(context, state.activeShop, exp, lang).onFailure { err ->
+                                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                shape = btnShape,
+                                                contentPadding = compactPadding,
+                                                modifier = Modifier.height(30.dp).testTag("pdf_expense_${exp.id}")
+                                            ) {
+                                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("PDF", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1403,130 +1810,27 @@ fun ExpensesScreen(
         }
     }
 
-    // Auditable Edit Expense Dialog (for non-PAID / non-REJECTED expenses)
-    editingExpense?.let { target ->
-        var desc by remember(target.id) { mutableStateOf(target.description) }
-        var receiptRef by remember(target.id) { mutableStateOf(target.receiptRef) }
-        var method by remember(target.id) { mutableStateOf(target.paymentMethod.ifBlank { "CASH" }) }
-        var reason by remember(target.id) { mutableStateOf("") }
+    // Confirm Single / Bulk Expense Deletion
+    if (pendingDeleteIds.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { editingExpense = null },
-            title = { Text("Edit ${target.expenseNumber}") },
+            onDismissRequest = { pendingDeleteIds = emptyList() },
+            title = { Text("Delete ${pendingDeleteIds.size} Expense Record(s)?") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "${target.category} • ${MoneyUtils.formatBdt(target.amountPaisa, lang)} (${target.status})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = desc,
-                        onValueChange = { desc = it },
-                        label = { Text("Description") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("edit_expense_desc_input")
-                    )
-                    OutlinedTextField(
-                        value = receiptRef,
-                        onValueChange = { receiptRef = it },
-                        label = { Text("Receipt / Voucher Ref") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("edit_expense_receipt_input")
-                    )
-                    Text("Payment Method", style = MaterialTheme.typography.labelSmall)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        paymentMethods.forEach { pm ->
-                            FilterChip(selected = method == pm.code, onClick = { method = pm.code }, label = { Text(pm.label) })
-                        }
-                        FilterChip(selected = method == "UNPAID", onClick = { method = "UNPAID" }, label = { Text("Unpaid / Accrued") })
-                    }
-                    OutlinedTextField(
-                        value = reason,
-                        onValueChange = { if (it.length <= 240) reason = it },
-                        label = { Text("Modification Reason (Audit Trail)") },
-                        placeholder = { Text("e.g., Added missing voucher ref") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("edit_expense_reason_input")
-                    )
-                }
+                Text("This permanently deletes the selected expense(s) along with ALL related journal entries and payments — automatically rolling back Cash/Bank/MFS and expense ledger balances.")
             },
             confirmButton = {
                 Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
                     onClick = {
-                        onUpdateExpense(target.id, desc.trim(), receiptRef.trim(), method, reason.trim())
-                        editingExpense = null
+                        onDeleteExpenses(pendingDeleteIds)
+                        selectedExpenseIds = selectedExpenseIds - pendingDeleteIds.toSet()
+                        if (selectedExpenseIds.isEmpty()) selectionMode = false
+                        pendingDeleteIds = emptyList()
                     },
-                    modifier = Modifier.testTag("confirm_edit_expense_button")
-                ) { Text("Save Changes") }
+                    modifier = Modifier.testTag("confirm_delete_expenses_button")
+                ) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { editingExpense = null }) { Text("Cancel") } }
-        )
-    }
-
-    // Per-Expense Audit History Viewer
-    historyExpense?.let { target ->
-        val linkedJournalIds = remember(state.journalEntries, target.id) {
-            state.journalEntries.filter { it.referenceId == target.id }.map { it.id }.toSet()
-        }
-        val relatedLogs = remember(state.auditLogs, target.id, target.expenseNumber, linkedJournalIds) {
-            AuditTrailEngine.historyForEntities(
-                auditLogs = state.auditLogs,
-                entityIds = setOf(target.id),
-                entityRefs = setOf(target.expenseNumber),
-                linkedJournalIds = linkedJournalIds
-            )
-        }
-        TransactionAuditHistoryDialog(
-            title = "${target.expenseNumber} History",
-            subtitle = "${target.category} • ${MoneyUtils.formatBdt(target.amountPaisa, lang)}",
-            historyLogs = relatedLogs,
-            emptyFallbackProvenance = "${AuditTrailEngine.expenseSnapshot(target)} • Recorded ${MoneyUtils.formatDateTime(target.dateEpochMs)}",
-            onDismiss = { historyExpense = null }
-        )
-    }
-
-    // Pre-Deletion Audit Gate for Single / Bulk Expenses
-    if (pendingDeleteIds.isNotEmpty()) {
-        val targetExpenses = remember(state.expenses, pendingDeleteIds) {
-            state.expenses.filter { it.id in pendingDeleteIds }
-        }
-        val linkedJournalIds = remember(state.journalEntries, pendingDeleteIds) {
-            state.journalEntries.filter { it.referenceId in pendingDeleteIds }.map { it.id }.toSet()
-        }
-        val relatedHistory = remember(state.auditLogs, targetExpenses, linkedJournalIds) {
-            AuditTrailEngine.historyForEntities(
-                auditLogs = state.auditLogs,
-                entityIds = targetExpenses.map { it.id }.toSet(),
-                entityRefs = targetExpenses.map { it.expenseNumber }.toSet(),
-                linkedJournalIds = linkedJournalIds
-            )
-        }
-        val previews = remember(targetExpenses, state.journalEntries, lang) {
-            targetExpenses.map { exp ->
-                val jeCount = state.journalEntries.count { it.referenceId == exp.id }
-                DeletionTargetPreview(
-                    id = exp.id,
-                    refLabel = "${exp.expenseNumber} • ${exp.category}",
-                    subtitle = "${exp.description.ifBlank { "No description" }} • ${exp.status} (${exp.paymentMethod})",
-                    amountLabel = MoneyUtils.formatBdt(exp.amountPaisa, lang),
-                    impactNote = if (jeCount > 0) "Rolls back $jeCount posted ledger journal(s) & Cash/Bank/MFS balance" else "No posted ledger journals yet"
-                )
-            }
-        }
-        PreDeletionAuditDialog(
-            title = "Delete ${pendingDeleteIds.size} Expense Record(s)?",
-            impactSummary = "Permanently deletes the selected expense(s) along with ALL related journal entries and payments — automatically rolling back Cash/Bank/MFS and expense ledger balances. A full DELETED record will be preserved in the Audit Trail.",
-            targets = previews,
-            historyLogs = relatedHistory,
-            fallbackProvenance = targetExpenses.firstOrNull()?.let { AuditTrailEngine.expenseSnapshot(it) } ?: "Expense record",
-            confirmButtonTestTag = "confirm_delete_expenses_button",
-            onDismiss = { pendingDeleteIds = emptyList() },
-            onConfirmDelete = { reason ->
-                onDeleteExpenses(pendingDeleteIds, reason)
-                selectedExpenseIds = selectedExpenseIds - pendingDeleteIds.toSet()
-                if (selectedExpenseIds.isEmpty()) selectionMode = false
-                pendingDeleteIds = emptyList()
-            }
+            dismissButton = { TextButton(onClick = { pendingDeleteIds = emptyList() }) { Text("Cancel") } }
         )
     }
 
@@ -1715,39 +2019,3 @@ private enum class JournalFilterCategory(val label: String) {
         }
     }
 }
-
-@Composable
-private fun AuditStatChip(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    highlight: Boolean = false
-) {
-    Surface(
-        color = if (highlight) CrimsonAlert.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = if (highlight) 0.45f else 0.22f)),
-        shape = RoundedCornerShape(10.dp),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                color = Color.White,
-                maxLines = 1
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.85f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-

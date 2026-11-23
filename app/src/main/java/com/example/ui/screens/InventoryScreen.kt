@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import java.util.Locale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,7 +57,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -491,18 +491,18 @@ fun InventoryScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 // Header Row: Monogram + Name/Meta + Stock Quantity
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
+                                            .size(34.dp)
                                             .clip(CircleShape)
                                             .background(statusColor.copy(alpha = 0.13f)),
                                         contentAlignment = Alignment.Center
@@ -516,7 +516,7 @@ fun InventoryScreen(
                                     }
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
                                         Text(
                                             text = prod.name,
@@ -570,44 +570,33 @@ fun InventoryScreen(
                                     }
                                 }
 
-                                // Structured 3-column Pricing & Valuation Strip
+                                // Compact Inline Pricing & Valuation Strip (matches Sales/Purchase style)
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(7.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(IntrinsicSize.Min)
-                                            .padding(vertical = 6.dp),
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        InventoryMetricCell(
-                                            label = "Cost (WAC)",
+                                        InlineAmountPair(
+                                            label = "Cost:",
                                             value = MoneyUtils.formatBdt(prod.costPricePaisa, lang),
-                                            valueColor = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
+                                            valueColor = MaterialTheme.colorScheme.onSurface
                                         )
-                                        VerticalDivider(
-                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                        InventoryMetricCell(
-                                            label = "Sale Price",
+                                        InlineAmountPair(
+                                            label = "Sale:",
                                             value = MoneyUtils.formatBdt(prod.salesPricePaisa, lang),
-                                            valueColor = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.weight(1f)
+                                            valueColor = MaterialTheme.colorScheme.primary
                                         )
-                                        VerticalDivider(
-                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                        InventoryMetricCell(
-                                            label = "Stock Value",
+                                        InlineAmountPair(
+                                            label = "Value:",
                                             value = MoneyUtils.formatBdt(valuation, lang, compact = true),
-                                            valueColor = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
+                                            valueColor = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -1101,7 +1090,7 @@ private fun ProductEditorDialog(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "${MoneyUtils.formatBdt(marginPaisa)} (${String.format("%+.1f%%", marginPct)})",
+                                text = "${MoneyUtils.formatBdt(marginPaisa)} (${String.format(Locale.US, "%+.1f%%", marginPct)})",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold
@@ -1347,36 +1336,3 @@ private fun InventoryBannerToolChip(
         }
     }
 }
-
-@Composable
-private fun InventoryMetricCell(
-    label: String,
-    value: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier.padding(horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = MonoFontFamily,
-                fontWeight = FontWeight.Bold
-            ),
-            color = valueColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-

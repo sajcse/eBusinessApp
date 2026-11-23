@@ -650,10 +650,11 @@ fun PartnerSearchSelectBox(
                     )
                     if (hasSelection) {
                         val sub = buildString {
-                            if (!selectedOption?.phone.isNullOrBlank()) append(selectedOption!!.phone)
-                            if (selectedOption != null && selectedOption.duePaisa > 0L) {
+                            val opt = selectedOption
+                            if (opt != null && opt.phone.isNotBlank()) append(opt.phone)
+                            if (opt != null && opt.duePaisa > 0L) {
                                 if (isNotEmpty()) append(" • ")
-                                append("Due: ${MoneyUtils.formatBdt(selectedOption.duePaisa)}")
+                                append("Due: ${MoneyUtils.formatBdt(opt.duePaisa)}")
                             }
                         }
                         if (sub.isNotBlank()) {

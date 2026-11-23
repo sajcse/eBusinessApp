@@ -946,4 +946,95 @@ class ErpBusinessLogicTest {
         )
         assertEquals(snap.products.size, pastStock.totalProducts)
     }
+
+    @Test
+    fun `audit trail records structured before after snapshots and reasons for accounting modifications and deletions`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+
+        // 1. Add, rename (MODIFIED), and delete (DELETED) a custom ledger account
+        assertTrue(sandbox.addLedgerAccount("1091", "Petty Cash Desk", AccountType.ASSET, "CASH").isSuccess)
+        val acct = sandbox.snapshot(com.example.ui.state.ErpUiState()).accounts.first { it.code == "1091" }
+        assertTrue(sandbox.renameLedgerAccount(acct.id, "Front Desk Petty Cash", "Standardized chart name").isSuccess)
+        assertTrue(sandbox.deleteLedgerAccount(acct.id, "Duplicate account cleanup").isSuccess)
+
+        val snapAfterAcct = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val acctHistory = com.example.domain.AuditTrailEngine.historyForEntities(
+            snapAfterAcct.auditLogs,
+            setOf(acct.id),
+            setOf("1091")
+        )
+        assertTrue(acctHistory.any { it.changeType == "CREATED" && it.action == "ADD_ACCOUNT" })
+        val renameLog = acctHistory.first { it.changeType == "MODIFIED" && it.action == "RENAME_ACCOUNT" }
+        assertTrue(renameLog.beforeSnapshot.contains("Petty Cash Desk"))
+        assertTrue(renameLog.afterSnapshot.contains("Front Desk Petty Cash"))
+        assertEquals("Standardized chart name", renameLog.reason)
+
+        val deleteAcctLog = acctHistory.first { it.changeType == "DELETED" && it.action == "DELETE_ACCOUNT" }
+        assertTrue(deleteAcctLog.beforeSnapshot.contains("Front Desk Petty Cash"))
+        assertEquals("Duplicate account cleanup", deleteAcctLog.reason)
+
+        // 2. Create, modify, and delete an expense with reason
+        assertTrue(sandbox.createExpense("Utilities", "Initial internet bill", 120_000L, "UNPAID", "INV-NET-1", false).isSuccess)
+        val exp = sandbox.snapshot(com.example.ui.state.ErpUiState()).expenses.first { it.description == "Initial internet bill" }
+        assertTrue(sandbox.updateExpense(exp.id, "Updated fiber internet bill", "INV-NET-1A", "CASH", "Corrected voucher ref").isSuccess)
+        assertEquals(1, sandbox.deleteExpenses(listOf(exp.id), "Duplicate entry").getOrThrow())
+
+        val snapFinal = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val expHistory = com.example.domain.AuditTrailEngine.historyForEntities(
+            snapFinal.auditLogs,
+            setOf(exp.id),
+            setOf(exp.expenseNumber)
+        )
+        assertTrue(expHistory.any { it.changeType == "MODIFIED" && it.reason == "Corrected voucher ref" })
+        assertTrue(expHistory.any { it.changeType == "DELETED" && it.reason == "Duplicate entry" })
+
+        val summary = com.example.domain.AuditTrailEngine.summarize(snapFinal.auditLogs)
+        assertTrue(summary.deletions >= 2)
+        assertTrue(summary.modifications >= 2)
+    }
+
+    @Test
+    fun `minimum one active admin invariant blocks demoting deactivating or deleting the last active admin`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val snap0 = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val admins = snap0.staff.filter { UserRole.fromRaw(it.role) == UserRole.ADMIN && it.active }
+        assertEquals(1, admins.size)
+        val soleAdmin = admins.first()
+
+        // Cannot demote sole active Admin
+        assertTrue(
+            sandbox.updateStaff(soleAdmin.id, soleAdmin.name, soleAdmin.email, soleAdmin.phone, UserRole.SHOP_MANAGER, true).isFailure
+        )
+        // Cannot deactivate sole active Admin
+        assertTrue(
+            sandbox.updateStaff(soleAdmin.id, soleAdmin.name, soleAdmin.email, soleAdmin.phone, UserRole.ADMIN, false).isFailure
+        )
+        // Cannot delete sole active Admin
+        assertTrue(sandbox.deleteStaff(soleAdmin.id, soleAdmin.name).isFailure)
+
+        // Add a second active Admin -> now demoting or deleting the first Admin is allowed
+        assertTrue(sandbox.addStaff("Second Owner", "owner2@shop.com", "+8801700000002", UserRole.ADMIN).isSuccess)
+        assertTrue(
+            sandbox.updateStaff(soleAdmin.id, soleAdmin.name, soleAdmin.email, soleAdmin.phone, UserRole.SHOP_MANAGER, true).isSuccess
+        )
+
+        // Now the second Admin is the sole active Admin -> deleting them MUST fail
+        val snap1 = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val remainingAdmin = snap1.staff.first { UserRole.fromRaw(it.role) == UserRole.ADMIN && it.active }
+        assertTrue(sandbox.deleteStaff(remainingAdmin.id, remainingAdmin.name).isFailure)
+    }
+
+    @Test
+    fun `only admin can change the active session role when admin enforcement is enabled`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        // Admin can switch session role to Shop Manager
+        assertTrue(sandbox.switchRole(UserRole.SHOP_MANAGER, requireAdminSession = true).isSuccess)
+        assertEquals(UserRole.SHOP_MANAGER, sandbox.snapshot(com.example.ui.state.ErpUiState()).activeRole)
+
+        // Non-Admin (Shop Manager) is strictly blocked from changing the active session role
+        assertTrue(sandbox.switchRole(UserRole.ADMIN, requireAdminSession = true).isFailure)
+        assertTrue(sandbox.switchRole(UserRole.SALESPERSON, requireAdminSession = true).isFailure)
+        assertEquals(UserRole.SHOP_MANAGER, sandbox.snapshot(com.example.ui.state.ErpUiState()).activeRole)
+    }
 }
+

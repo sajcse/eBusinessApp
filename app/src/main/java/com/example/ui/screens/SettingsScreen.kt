@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,12 +17,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,11 +73,10 @@ fun SettingsScreen(
     onSetDarkMode: (Boolean) -> Unit,
     onOpenShopCreation: () -> Unit,
     onOpenUserAccess: () -> Unit,
+    onOpenAuditTrail: () -> Unit,
     onBuildBackupJson: () -> String,
     onSignOut: () -> Unit,
-    onDeleteAccountPermanently: () -> Unit,
-    onSignInFromDemo: () -> Unit = {},
-    onExitDemo: () -> Unit = {}
+    onDeleteAccountPermanently: () -> Unit
 ) {
     val context = LocalContext.current
     val lang = state.language
@@ -90,6 +93,57 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 0. Cloud Sync / Demo Mode Status Card
+            item {
+                val statusAccent = if (state.isDemoMode) AmberWarning else EmeraldSuccess
+                Surface(
+                    color = statusAccent.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.3f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("cloud_sync_status_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isDemoMode) Icons.Filled.Visibility else Icons.Filled.CloudDone,
+                            contentDescription = if (state.isDemoMode) "Demo Mode Active" else "Online Cloud Sync Active",
+                            tint = statusAccent,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (state.isDemoMode) "Demo Mode (Local Preview)" else "Online Cloud Sync Active",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                StatusPill(if (state.isDemoMode) "DEMO" else "LIVE", statusAccent)
+                            }
+                            Text(
+                                text = state.userProfile?.email?.ifBlank { state.userNameWithRole } ?: state.userNameWithRole,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (state.isDemoMode) {
+                                    "You are exploring a local interactive demo sandbox. Sign in with Google to save & sync your real shop online."
+                                } else {
+                                    "All shops, sales, purchases, inventory, accounting ledgers, staff, and audit logs are saved online in real time."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1. Language & Theme
             item {
                 Card(
@@ -156,7 +210,7 @@ fun SettingsScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(ErpStrings.userAccess(lang), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "Active Role: ${state.activeRole.label} • Configure Module-Wise Delete Access",
+                                    "${state.staff.size} user(s) • Session: ${state.activeRole.label} • Roles & Delete Access",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -174,18 +228,30 @@ fun SettingsScreen(
                     border = CardDefaults.outlinedCardBorder(),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Immutable Audit Trail (${state.auditLogs.size})", style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(onClick = {
-                                ExportManager.exportJsonBackupAndShare(context, shop.shopName, onBuildBackupJson())
-                            }) {
+                            OutlinedButton(
+                                onClick = {
+                                    ExportManager.exportJsonBackupAndShare(context, shop.shopName, onBuildBackupJson())
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
                                 Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Backup JSON")
+                                Text("Backup JSON", maxLines = 1, softWrap = false)
                             }
                         }
-                        state.auditLogs.take(8).forEach { log ->
+                        OutlinedButton(
+                            onClick = onOpenAuditTrail,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("settings_view_full_audit_trail_button")
+                        ) {
+                            Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("View Full Accounting Audit Trail & History")
+                        }
+                        state.auditLogs.take(6).forEach { log ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("${log.module} • ${log.action}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
@@ -202,77 +268,60 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Account Session / Demo Mode & Danger Zone Permanent Account Deletion
+            // 4. Account Session & Danger Zone Permanent Account Deletion
             item {
-                if (state.isDemoMode) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = onSignInFromDemo,
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("demo_settings_sign_in_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sign in with Google to Start Real Shop")
-                        }
-                        OutlinedButton(
-                            onClick = onExitDemo,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("exit_demo_button")
-                        ) {
-                            Text("Exit Demo Preview")
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = onSignOut,
+                        colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (state.isDemoMode) "Exit Demo & Sign In with Google"
+                            else "Sign Out (${state.userProfile?.email.orEmpty()})"
+                        )
                     }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            onClick = onSignOut,
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sign Out (${state.userProfile?.email.orEmpty()})")
-                        }
 
-                        // Danger Zone: Permanent Account Deletion (Gated by DELETE_CLIENT_ACCOUNT)
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = CrimsonAlert.copy(alpha = 0.08f)),
-                            border = CardDefaults.outlinedCardBorder(),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Filled.Warning, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(20.dp))
-                                    Text("Danger Zone", style = MaterialTheme.typography.titleMedium, color = CrimsonAlert, fontWeight = FontWeight.Bold)
-                                }
+                    // Danger Zone: Permanent Account Deletion (Gated by DELETE_CLIENT_ACCOUNT, live accounts only)
+                    if (!state.isDemoMode) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = CrimsonAlert.copy(alpha = 0.08f)),
+                        border = CardDefaults.outlinedCardBorder(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Filled.Warning, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(20.dp))
+                                Text("Danger Zone", style = MaterialTheme.typography.titleMedium, color = CrimsonAlert, fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                "Permanently delete your Smart Shop ERP account, all shops, products, sales, purchases, expenses, and accounting ledgers. This action cannot be undone.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!canDeleteClientAccount) {
                                 Text(
-                                    "Permanently delete your Smart Shop ERP account, all shops, products, sales, purchases, expenses, and accounting ledgers. This action cannot be undone.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    "Locked for ${state.activeRole.label}. Grant 'Delete Client Account' permission under User Access & Permissions to enable.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AmberWarning
                                 )
-                                if (!canDeleteClientAccount) {
-                                    Text(
-                                        "Locked for ${state.activeRole.label}. Grant 'Delete Client Account' permission under User Access & Permissions to enable.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AmberWarning
-                                    )
-                                }
-                                Button(
-                                    enabled = canDeleteClientAccount,
-                                    onClick = { showDeleteAccountDialog = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_account_permanently_button")
-                                ) {
-                                    Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Delete Account Permanently")
-                                }
+                            }
+                            Button(
+                                enabled = canDeleteClientAccount,
+                                onClick = { showDeleteAccountDialog = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_account_permanently_button")
+                            ) {
+                                Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Delete Account Permanently")
                             }
                         }
+                    }
                     }
                 }
             }

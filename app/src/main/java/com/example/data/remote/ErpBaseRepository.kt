@@ -269,34 +269,23 @@ class ErpBaseRepository(
         action: String,
         module: String,
         entityId: String,
-        summary: String,
-        changeType: String? = null,
-        entityRef: String? = null,
-        beforeSnapshot: String? = null,
-        afterSnapshot: String? = null,
-        reason: String? = null
+        summary: String
     ) {
         val logId = "aud_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val ref = shopSubCol(uid, shopId, "audit_logs").document(logId)
-        val payload = linkedMapOf<String, Any>(
-            "shopId" to shopId,
-            "actorUid" to uid,
-            "actorRole" to role.name,
-            "action" to action.take(60),
-            "module" to module.take(40),
-            "entityId" to entityId.take(128),
-            "summary" to summary.take(300),
-            "createdAt" to FieldValue.serverTimestamp()
+        tx.set(
+            ref,
+            mapOf(
+                "shopId" to shopId,
+                "actorUid" to uid,
+                "actorRole" to role.name,
+                "action" to action.take(60),
+                "module" to module.take(40),
+                "entityId" to entityId.take(128),
+                "summary" to summary.take(300),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
         )
-        val validChangeType = changeType?.trim()?.uppercase()
-        if (validChangeType in setOf("CREATED", "MODIFIED", "REVERSED", "DELETED")) {
-            payload["changeType"] = validChangeType!!
-        }
-        entityRef?.trim()?.takeIf { it.isNotBlank() }?.let { payload["entityRef"] = it.take(120) }
-        beforeSnapshot?.trim()?.takeIf { it.isNotBlank() }?.let { payload["beforeSnapshot"] = it.take(600) }
-        afterSnapshot?.trim()?.takeIf { it.isNotBlank() }?.let { payload["afterSnapshot"] = it.take(600) }
-        reason?.trim()?.takeIf { it.isNotBlank() }?.let { payload["reason"] = it.take(250) }
-        tx.set(ref, payload)
     }
 
     /**

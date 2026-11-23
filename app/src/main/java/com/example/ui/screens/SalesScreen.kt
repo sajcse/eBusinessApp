@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +35,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Receipt
@@ -60,7 +63,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -83,21 +85,26 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.SaleRecord
 import com.example.data.remote.ErpTradeRepository
 import com.example.data.remote.ExportManager
+import com.example.domain.AppLanguage
+import com.example.domain.AuditTrailEngine
 import com.example.domain.DashboardPeriod
 import com.example.domain.InventoryReportEngine
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
 import com.example.domain.SaleStatus
+import com.example.ui.components.DeletionTargetPreview
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.OrderProductOption
 import com.example.ui.components.PartialFulfillmentDialog
 import com.example.ui.components.PartialFulfillmentItem
 import com.example.ui.components.PartnerOption
 import com.example.ui.components.PartnerSearchSelectBox
+import com.example.ui.components.PreDeletionAuditDialog
 import com.example.ui.components.QuickAddContactDialog
 import com.example.ui.components.SelectProductForOrderDialog
 import com.example.ui.components.StatusPill
+import com.example.ui.components.TransactionAuditHistoryDialog
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
@@ -121,7 +128,7 @@ fun SalesScreen(
     onAdvanceOrder: (saleId: String, action: String, customDeliveryQtys: Map<Int, Long>) -> Unit,
     onReturnSale: (saleId: String) -> Unit,
     onCollectPayment: (contactId: String, contactName: String, saleId: String, methodCode: String, amountPaisa: Long, note: String) -> Unit,
-    onDeleteSales: (List<String>) -> Unit,
+    onDeleteSales: (List<String>, String) -> Unit,
     onQuickCreateCustomer: (name: String, mobile: String, address: String) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -137,6 +144,7 @@ fun SalesScreen(
     var showNewSaleDialog by remember { mutableStateOf(false) }
     var initialSaleMode by remember { mutableStateOf("POS") }
     var previewSale by remember { mutableStateOf<SaleRecord?>(null) }
+    var historySale by remember { mutableStateOf<SaleRecord?>(null) }
     var collectDueSale by remember { mutableStateOf<SaleRecord?>(null) }
     var partialDeliverSale by remember { mutableStateOf<SaleRecord?>(null) }
 
@@ -548,8 +556,8 @@ fun SalesScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 // Header Row
                                 Row(
@@ -568,7 +576,7 @@ fun SalesScreen(
                                     }
                                     Column(
                                         modifier = Modifier.weight(1f).padding(end = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
                                         Text(
                                             text = "${sale.invoiceNumber} • ${sale.customerName}",
@@ -640,10 +648,20 @@ fun SalesScreen(
                                     }
                                 }
 
-                                // Per-product delivery progress on Sales Orders (compact)
-                                if (!isPos && sale.lines.isNotEmpty()) {
+                                // Show ONLY product lines with pending delivery (hide once fully delivered)
+                                val pendingDeliveryLines = if (
+                                    sale.status == SaleStatus.CANCELLED.name ||
+                                    sale.status == SaleStatus.RETURNED.name
+                                ) {
+                                    emptyList()
+                                } else {
+                                    sale.lines.filter { line ->
+                                        line.effectiveDeliveredQty(sale.delivered) < line.quantity
+                                    }
+                                }
+                                if (pendingDeliveryLines.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        sale.lines.forEach { line ->
+                                        pendingDeliveryLines.forEach { line ->
                                             val delQty = line.effectiveDeliveredQty(sale.delivered)
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                                 Text(
@@ -657,55 +675,21 @@ fun SalesScreen(
                                                 Text(
                                                     text = "Del $delQty/${line.quantity} @ ${MoneyUtils.formatBdt(line.unitPricePaisa, lang)}",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                                    color = if (delQty >= line.quantity) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = AmberWarning
                                                 )
                                             }
                                         }
                                     }
                                 }
 
-                                // Structured 3-Column Financial Totals Strip
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(IntrinsicSize.Min)
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TradeMetricCell(
-                                            label = "Total",
-                                            value = MoneyUtils.formatBdt(sale.totalPaisa, lang),
-                                            valueColor = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        VerticalDivider(
-                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                        TradeMetricCell(
-                                            label = "Paid",
-                                            value = MoneyUtils.formatBdt(sale.paidPaisa, lang),
-                                            valueColor = EmeraldSuccess,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        VerticalDivider(
-                                            modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
-                                        )
-                                        val dueDisplay = if (sale.status == SaleStatus.RETURNED.name) 0L else sale.duePaisa
-                                        TradeMetricCell(
-                                            label = "Due",
-                                            value = MoneyUtils.formatBdt(dueDisplay, lang),
-                                            valueColor = if (dueDisplay > 0L) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
+                                // Inline Side-by-Side Totals Strip (Total: ... Paid: ... Due: ...)
+                                val dueDisplay = if (sale.status == SaleStatus.RETURNED.name) 0L else sale.duePaisa
+                                InlineTradeTotalsBar(
+                                    totalPaisa = sale.totalPaisa,
+                                    paidPaisa = sale.paidPaisa,
+                                    duePaisa = dueDisplay,
+                                    lang = lang
+                                )
 
                                 // Compact Action Row (zero wasted vertical space, always-visible PDF)
                                 if (!selectionMode) {
@@ -723,13 +707,13 @@ fun SalesScreen(
                                                         onClick = { onAdvanceOrder(sale.id, "CONFIRM", emptyMap()) },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Confirm Order", style = MaterialTheme.typography.labelMedium) }
                                                     OutlinedButton(
                                                         onClick = { onAdvanceOrder(sale.id, "CANCEL", emptyMap()) },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Cancel", style = MaterialTheme.typography.labelMedium) }
                                                 }
                                                 SaleStatus.CONFIRMED.name -> {
@@ -737,19 +721,19 @@ fun SalesScreen(
                                                         onClick = { onAdvanceOrder(sale.id, "DELIVER", emptyMap()) },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Deliver All", style = MaterialTheme.typography.labelMedium) }
                                                     OutlinedButton(
                                                         onClick = { partialDeliverSale = sale },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp).testTag("partial_delivery_${sale.id}")
+                                                        modifier = Modifier.height(30.dp).testTag("partial_delivery_${sale.id}")
                                                     ) { Text("Partial Delivery", style = MaterialTheme.typography.labelMedium) }
                                                     OutlinedButton(
                                                         onClick = { onAdvanceOrder(sale.id, "CANCEL", emptyMap()) },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Cancel", style = MaterialTheme.typography.labelMedium) }
                                                 }
                                                 SaleStatus.PARTIAL_DELIVERED.name -> {
@@ -757,18 +741,18 @@ fun SalesScreen(
                                                         onClick = { onAdvanceOrder(sale.id, "DELIVER", emptyMap()) },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Deliver Remaining", style = MaterialTheme.typography.labelMedium) }
                                                     OutlinedButton(
                                                         onClick = { partialDeliverSale = sale },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp).testTag("partial_delivery_${sale.id}")
+                                                        modifier = Modifier.height(30.dp).testTag("partial_delivery_${sale.id}")
                                                     ) { Text("Partial Delivery", style = MaterialTheme.typography.labelMedium) }
                                                     TextButton(
                                                         onClick = { onReturnSale(sale.id) },
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
                                                 }
                                                 SaleStatus.DELIVERED.name -> {
@@ -776,12 +760,12 @@ fun SalesScreen(
                                                         onClick = { onAdvanceOrder(sale.id, "INVOICE", emptyMap()) },
                                                         shape = btnShape,
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Post Invoice", style = MaterialTheme.typography.labelMedium) }
                                                     TextButton(
                                                         onClick = { onReturnSale(sale.id) },
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
                                                 }
                                                 SaleStatus.INVOICED.name -> {
@@ -791,13 +775,13 @@ fun SalesScreen(
                                                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
                                                             shape = btnShape,
                                                             contentPadding = compactPadding,
-                                                            modifier = Modifier.height(32.dp).testTag("collect_due_${sale.id}")
+                                                            modifier = Modifier.height(30.dp).testTag("collect_due_${sale.id}")
                                                         ) { Text("Collect Due", style = MaterialTheme.typography.labelMedium) }
                                                     }
                                                     TextButton(
                                                         onClick = { onReturnSale(sale.id) },
                                                         contentPadding = compactPadding,
-                                                        modifier = Modifier.height(32.dp)
+                                                        modifier = Modifier.height(30.dp)
                                                     ) { Text("Return", color = CrimsonAlert, style = MaterialTheme.typography.labelMedium) }
                                                 }
                                             }
@@ -810,7 +794,7 @@ fun SalesScreen(
                                                 },
                                                 shape = btnShape,
                                                 contentPadding = compactPadding,
-                                                modifier = Modifier.height(32.dp).testTag("pdf_sale_${sale.id}")
+                                                modifier = Modifier.height(30.dp).testTag("pdf_sale_${sale.id}")
                                             ) {
                                                 Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
                                                 Spacer(Modifier.width(4.dp))
@@ -828,27 +812,49 @@ fun SalesScreen(
         }
     }
 
-    // Confirm Single / Bulk Sale Delete Dialog
+    // Pre-Deletion Audit Review Gate for Single / Bulk Sales
     if (pendingDeleteIds.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { pendingDeleteIds = emptyList() },
-            title = { Text("Delete ${pendingDeleteIds.size} Sale Transaction(s)?") },
-            text = {
-                Text("This permanently deletes the selected sale(s) along with ALL related journal entries, payments, and stock movements — automatically restoring product stock, customer due, and ledger account balances. This action cannot be undone.")
+        val targetSales = remember(state.sales, pendingDeleteIds) {
+            state.sales.filter { it.id in pendingDeleteIds }
+        }
+        val targetIdsSet = remember(targetSales) { targetSales.map { it.id }.toSet() }
+        val linkedJournalIds = remember(state.journalEntries, targetIdsSet) {
+            state.journalEntries.filter { it.referenceId in targetIdsSet }.map { it.id }.toSet()
+        }
+        val linkedPaymentIds = remember(state.payments, targetIdsSet) {
+            state.payments.filter { it.referenceId in targetIdsSet }.map { it.id }.toSet()
+        }
+        val historyLogs = remember(state.auditLogs, targetSales, linkedJournalIds, linkedPaymentIds) {
+            AuditTrailEngine.historyForEntities(
+                auditLogs = state.auditLogs,
+                entityIds = targetIdsSet,
+                entityRefs = targetSales.map { it.invoiceNumber }.toSet(),
+                linkedJournalIds = linkedJournalIds,
+                linkedPaymentIds = linkedPaymentIds
+            )
+        }
+        PreDeletionAuditDialog(
+            title = "Review & Delete ${pendingDeleteIds.size} Sale(s)",
+            impactSummary = "Permanently deletes the selected sale(s) along with ${linkedJournalIds.size} linked journal(s), ${linkedPaymentIds.size} receipt(s), and stock movements. Product stock, customer dues, and ledger balances will be rolled back automatically.",
+            targets = targetSales.map { s ->
+                DeletionTargetPreview(
+                    id = s.id,
+                    refLabel = "${s.invoiceNumber} • ${s.customerName}",
+                    subtitle = "${s.saleTypeLabel()} • ${s.status} • ${MoneyUtils.formatDateTime(s.dateEpochMs)}",
+                    amountLabel = MoneyUtils.formatBdt(s.totalPaisa, lang),
+                    impactNote = "Paid ${MoneyUtils.formatBdt(s.paidPaisa, lang)} • Due ${MoneyUtils.formatBdt(s.duePaisa, lang)}"
+                )
             },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
-                    onClick = {
-                        onDeleteSales(pendingDeleteIds)
-                        selectedSaleIds = selectedSaleIds - pendingDeleteIds.toSet()
-                        if (selectedSaleIds.isEmpty()) selectionMode = false
-                        pendingDeleteIds = emptyList()
-                    },
-                    modifier = Modifier.testTag("confirm_delete_sales_button")
-                ) { Text("Delete Permanently") }
-            },
-            dismissButton = { TextButton(onClick = { pendingDeleteIds = emptyList() }) { Text("Cancel") } }
+            historyLogs = historyLogs,
+            fallbackProvenance = targetSales.joinToString("\n") { AuditTrailEngine.saleSnapshot(it) },
+            confirmButtonTestTag = "confirm_delete_sales_button",
+            onDismiss = { pendingDeleteIds = emptyList() },
+            onConfirmDelete = { reason ->
+                onDeleteSales(pendingDeleteIds, reason)
+                selectedSaleIds = selectedSaleIds - pendingDeleteIds.toSet()
+                if (selectedSaleIds.isEmpty()) selectionMode = false
+                pendingDeleteIds = emptyList()
+            }
         )
     }
 
@@ -925,10 +931,39 @@ fun SalesScreen(
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily)
                         )
                     }
+                    val saleMethodBreakdown = remember(state.payments, activePreview, state.activeShop) {
+                        val linked = state.payments.filter { p ->
+                            p.direction == "CUSTOMER_RECEIPT" &&
+                                (p.referenceId == activePreview.id ||
+                                    (p.referenceNumber.isNotBlank() && p.referenceNumber == activePreview.invoiceNumber))
+                        }
+                        val totals = linkedMapOf<String, Long>()
+                        linked.forEach { p ->
+                            if (p.amountPaisa > 0L) {
+                                val methodLabel = state.activeShop.resolvePaymentMethod(p.method).label
+                                totals[methodLabel] = (totals[methodLabel] ?: 0L) + p.amountPaisa
+                            }
+                        }
+                        if (totals.isEmpty() && activePreview.paidPaisa > 0L) {
+                            val fallbackLabel = when (activePreview.paymentMethod.uppercase()) {
+                                "SPLIT", "CREDIT", "" -> "Paid"
+                                else -> state.activeShop.resolvePaymentMethod(activePreview.paymentMethod).label
+                            }
+                            totals[fallbackLabel] = activePreview.paidPaisa
+                        }
+                        totals.toList()
+                    }
+                    PaymentMethodBreakdownCard(
+                        methodAmounts = saleMethodBreakdown,
+                        duePaisa = if (activePreview.status == SaleStatus.RETURNED.name || activePreview.status == SaleStatus.CANCELLED.name) 0L else activePreview.duePaisa,
+                        dueLabel = "Due / Credit",
+                        emptyMessage = "No payments received yet",
+                        lang = lang
+                    )
                 }
             },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (activePreview.status == SaleStatus.INVOICED.name && activePreview.duePaisa > 0L) {
                         Button(
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
@@ -950,7 +985,48 @@ fun SalesScreen(
                     }
                 }
             },
-            dismissButton = { TextButton(onClick = { previewSale = null }) { Text("Close") } }
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val target = activePreview
+                            previewSale = null
+                            historySale = target
+                        },
+                        modifier = Modifier.testTag("sale_history_button")
+                    ) {
+                        Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("History")
+                    }
+                    TextButton(onClick = { previewSale = null }) { Text("Close") }
+                }
+            }
+        )
+    }
+
+    historySale?.let { target ->
+        val linkedJournalIds = remember(state.journalEntries, target.id) {
+            state.journalEntries.filter { it.referenceId == target.id }.map { it.id }.toSet()
+        }
+        val linkedPaymentIds = remember(state.payments, target.id) {
+            state.payments.filter { it.referenceId == target.id }.map { it.id }.toSet()
+        }
+        val logs = remember(state.auditLogs, target.id, target.invoiceNumber, linkedJournalIds, linkedPaymentIds) {
+            AuditTrailEngine.historyForEntities(
+                auditLogs = state.auditLogs,
+                entityIds = setOf(target.id),
+                entityRefs = setOf(target.invoiceNumber),
+                linkedJournalIds = linkedJournalIds,
+                linkedPaymentIds = linkedPaymentIds
+            )
+        }
+        TransactionAuditHistoryDialog(
+            title = "Invoice ${target.invoiceNumber} History",
+            subtitle = "${target.customerName} • ${MoneyUtils.formatBdt(target.totalPaisa, lang)}",
+            historyLogs = logs,
+            emptyFallbackProvenance = AuditTrailEngine.saleSnapshot(target),
+            onDismiss = { historySale = null }
         )
     }
 
@@ -1389,34 +1465,186 @@ private fun NewSalePosDialog(
 }
 
 @Composable
-internal fun TradeMetricCell(
-    label: String,
-    value: String,
-    valueColor: Color,
+internal fun InlineTradeTotalsBar(
+    totalPaisa: Long,
+    paidPaisa: Long,
+    duePaisa: Long,
+    lang: AppLanguage,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(7.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            InlineAmountPair(
+                label = "Total:",
+                value = MoneyUtils.formatBdt(totalPaisa, lang),
+                valueColor = MaterialTheme.colorScheme.onSurface
+            )
+            InlineAmountPair(
+                label = "Paid:",
+                value = MoneyUtils.formatBdt(paidPaisa, lang),
+                valueColor = EmeraldSuccess
+            )
+            InlineAmountPair(
+                label = "Due:",
+                value = MoneyUtils.formatBdt(duePaisa, lang),
+                valueColor = if (duePaisa > 0L) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun InlineAmountPair(
+    label: String,
+    value: String,
+    valueColor: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.labelMedium.copy(
+            style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = MonoFontFamily,
                 fontWeight = FontWeight.Bold
             ),
             color = valueColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
+    }
+}
+
+@Composable
+internal fun PaymentMethodBreakdownCard(
+    methodAmounts: List<Pair<String, Long>>,
+    duePaisa: Long,
+    dueLabel: String,
+    emptyMessage: String,
+    lang: AppLanguage,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.fillMaxWidth().testTag("payment_method_breakdown_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Payments,
+                    contentDescription = null,
+                    tint = RoyalBlue,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Payment Method Breakdown",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (methodAmounts.isEmpty()) {
+                Text(
+                    text = emptyMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                methodAmounts.forEach { (methodLabel, amountPaisa) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(EmeraldSuccess, CircleShape)
+                            )
+                            Text(
+                                text = methodLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = MoneyUtils.formatBdt(amountPaisa, lang),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = EmeraldSuccess
+                        )
+                    }
+                }
+            }
+            if (duePaisa > 0L) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(CrimsonAlert, CircleShape)
+                        )
+                        Text(
+                            text = dueLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = CrimsonAlert
+                        )
+                    }
+                    Text(
+                        text = MoneyUtils.formatBdt(duePaisa, lang),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = CrimsonAlert
+                    )
+                }
+            }
+        }
     }
 }
 
