@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +20,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Badge
@@ -33,13 +36,17 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,17 +80,25 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.StaffMember
 import com.example.domain.ErpStrings
+import com.example.domain.MoneyUtils
+import com.example.domain.PasswordHasher
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
 import com.example.domain.UserRole
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.StatusPill
+import com.example.ui.components.collectUpdatedByOptions
+import com.example.ui.components.matchesUpdatedBy
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CobaltBlue
@@ -99,8 +114,9 @@ fun UserAccessScreen(
     onSwitchRole: (UserRole) -> Unit,
     onUpdateRolePermissions: (UserRole, Set<Permission>) -> Unit,
     onResetRolePermissions: () -> Unit,
-    onAddStaff: (name: String, email: String, phone: String, role: UserRole) -> Unit,
+    onAddStaff: (name: String, email: String, phone: String, role: UserRole, initialPassword: String) -> Unit,
     onUpdateStaff: (staffId: String, name: String, email: String, phone: String, role: UserRole, active: Boolean) -> Unit,
+    onChangeStaffPassword: (staffId: String, staffName: String, newPassword: String) -> Unit,
     onDeleteStaff: (staffId: String, staffName: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -133,9 +149,17 @@ fun UserAccessScreen(
     var searchQuery by remember { mutableStateOf("") }
     var roleFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
-    val hasActiveFilters = searchQuery.isNotBlank() || roleFilter != "ALL" || statusFilter != "ALL"
+    var updatedByFilter by remember(state.activeShop.id) { mutableStateOf("ALL") }
+    val updatedByOptions = remember(state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.staff.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
+    val hasActiveFilters = searchQuery.isNotBlank() || roleFilter != "ALL" || statusFilter != "ALL" || updatedByFilter != "ALL"
 
-    val filteredStaff = remember(sortedStaff, searchQuery, roleFilter, statusFilter) {
+    val filteredStaff = remember(sortedStaff, searchQuery, roleFilter, statusFilter, updatedByFilter) {
         val q = searchQuery.trim()
         val qDigits = q.filter { it.isDigit() }
         sortedStaff.filter { member ->
@@ -145,11 +169,13 @@ fun UserAccessScreen(
                 "DEACTIVE" -> !member.active
                 else -> true
             }
+            val matchUpdatedBy = matchesUpdatedBy(member.lastUpdatedBy, updatedByFilter)
             val matchQuery = q.isBlank() ||
                 member.name.contains(q, ignoreCase = true) ||
                 member.phone.contains(q, ignoreCase = true) ||
+                member.lastUpdatedBy.contains(q, ignoreCase = true) ||
                 (qDigits.isNotEmpty() && member.phone.filter { it.isDigit() }.contains(qDigits))
-            matchRole && matchStatus && matchQuery
+            matchRole && matchStatus && matchUpdatedBy && matchQuery
         }.sortedWith(
             compareByDescending<StaffMember> { it.active }
                 .thenBy { UserRole.fromRaw(it.role).ordinal }
@@ -162,6 +188,7 @@ fun UserAccessScreen(
     var configuringRole by remember { mutableStateOf<UserRole?>(null) }
     var showAddStaffDialog by remember { mutableStateOf(false) }
     var editingStaff by remember { mutableStateOf<StaffMember?>(null) }
+    var changingPasswordStaff by remember { mutableStateOf<StaffMember?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         SubScreenTopBar(title = ErpStrings.userAccess(lang), onBack = onBack)
@@ -198,7 +225,7 @@ fun UserAccessScreen(
                                     )
                                     Text(
                                         text = "${state.staff.size} Users",
-                                        style = MaterialTheme.typography.headlineSmall,
+                                        style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
@@ -373,11 +400,11 @@ fun UserAccessScreen(
                             Surface(
                                 onClick = { if (canManageUsers) showAddStaffDialog = true },
                                 enabled = canManageUsers,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = if (canManageUsers) Color.White else Color.White.copy(alpha = 0.45f),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(38.dp)
+                                    .height(34.dp)
                                     .testTag("add_staff_button")
                             ) {
                                 Row(
@@ -428,8 +455,12 @@ fun UserAccessScreen(
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
 
+                var updatedByMenuExpanded by remember { mutableStateOf(false) }
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -442,8 +473,8 @@ fun UserAccessScreen(
                             if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
+                            .width(155.dp)
+                            .height(38.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -514,7 +545,7 @@ fun UserAccessScreen(
                                 if (isRoleActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
-                                .height(42.dp)
+                                .height(38.dp)
                                 .testTag("user_role_filter")
                         ) {
                             Row(
@@ -586,7 +617,7 @@ fun UserAccessScreen(
                                 if (isStatusActive) statusAccentColor else MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
-                                .height(42.dp)
+                                .height(38.dp)
                                 .testTag("user_status_filter")
                         ) {
                             Row(
@@ -631,6 +662,73 @@ fun UserAccessScreen(
                                     onClick = {
                                         statusFilter = key
                                         statusMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    // Compact Updated By Filter Dropdown Pill
+                    Box {
+                        val isUpdatedByActive = updatedByFilter != "ALL"
+                        val updatedByChipText = if (isUpdatedByActive) updatedByFilter else "User"
+                        Surface(
+                            onClick = { updatedByMenuExpanded = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isUpdatedByActive) RoyalBlue.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isUpdatedByActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(38.dp)
+                                .testTag("user_updated_by_filter")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = "Filter by Updated By",
+                                    tint = if (isUpdatedByActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = updatedByChipText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isUpdatedByActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isUpdatedByActive) RoyalBlue else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 92.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Select Updated By",
+                                    tint = if (isUpdatedByActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = updatedByMenuExpanded,
+                            onDismissRequest = { updatedByMenuExpanded = false }
+                        ) {
+                            updatedByOptions.forEach { (key, label) ->
+                                val selected = updatedByFilter == key
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        updatedByFilter = key
+                                        updatedByMenuExpanded = false
                                     }
                                 )
                             }
@@ -681,6 +779,7 @@ fun UserAccessScreen(
                                     searchQuery = ""
                                     roleFilter = "ALL"
                                     statusFilter = "ALL"
+                                    updatedByFilter = "ALL"
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 modifier = Modifier.height(26.dp).testTag("user_reset_filters")
@@ -715,7 +814,8 @@ fun UserAccessScreen(
                         member = member,
                         activeAdminCount = activeAdminCount,
                         canManageUsers = canManageUsers,
-                        onEdit = { editingStaff = member }
+                        onEdit = { editingStaff = member },
+                        onChangePassword = { changingPasswordStaff = member }
                     )
                 }
 
@@ -751,7 +851,8 @@ fun UserAccessScreen(
                             member = member,
                             activeAdminCount = activeAdminCount,
                             canManageUsers = canManageUsers,
-                            onEdit = { editingStaff = member }
+                            onEdit = { editingStaff = member },
+                            onChangePassword = { changingPasswordStaff = member }
                         )
                     }
                 }
@@ -1083,7 +1184,10 @@ fun UserAccessScreen(
         var email by remember { mutableStateOf("") }
         var ph by remember { mutableStateOf("") }
         var role by remember { mutableStateOf(UserRole.SALESPERSON) }
+        var initialPassword by remember { mutableStateOf("") }
+        var showInitialPassword by remember { mutableStateOf(false) }
         val roleOptions = remember { UserRole.entries.map { it.name to it.label } }
+        val passwordError = if (initialPassword.isNotEmpty()) PasswordHasher.validatePassword(initialPassword) else null
 
         AlertDialog(
             onDismissRequest = { showAddStaffDialog = false },
@@ -1144,14 +1248,34 @@ fun UserAccessScreen(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "add_staff_role_dropdown"
                     )
+                    OutlinedTextField(
+                        value = initialPassword,
+                        onValueChange = { initialPassword = it },
+                        label = { Text("Password (Optional, min 6 chars)") },
+                        singleLine = true,
+                        isError = passwordError != null,
+                        supportingText = passwordError?.let { err -> { Text(err, color = CrimsonAlert) } },
+                        visualTransformation = if (showInitialPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showInitialPassword = !showInitialPassword }) {
+                                Icon(
+                                    imageVector = if (showInitialPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showInitialPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("add_staff_password_input")
+                    )
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = name.isNotBlank(),
+                    enabled = name.isNotBlank() && passwordError == null,
                     shape = RoundedCornerShape(12.dp),
                     onClick = {
-                        onAddStaff(name.trim(), email.trim(), ph.trim(), role)
+                        onAddStaff(name.trim(), email.trim(), ph.trim(), role, initialPassword)
                         showAddStaffDialog = false
                     },
                     modifier = Modifier.testTag("confirm_add_staff_button")
@@ -1333,6 +1457,63 @@ fun UserAccessScreen(
                             )
                         }
                     }
+
+                    // Password Management Strip inside Edit User Dialog
+                    Surface(
+                        color = RoyalBlue.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Key, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text(
+                                        "User Password",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (member.passwordUpdatedAtEpochMs > 0L) {
+                                            "Updated ${MoneyUtils.formatDateTime(member.passwordUpdatedAtEpochMs)}"
+                                        } else {
+                                            "No password set yet"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                OutlinedButton(
+                                    onClick = {
+                                        editingStaff = null
+                                        changingPasswordStaff = member
+                                    },
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .testTag("edit_dialog_change_password_button")
+                                ) {
+                                    Text("Change", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1375,6 +1556,142 @@ fun UserAccessScreen(
             }
         )
     }
+
+    // Change User Password Dialog (Admin / MANAGE_USERS)
+    changingPasswordStaff?.let { targetMember ->
+        val memberRole = UserRole.fromRaw(targetMember.role)
+        var newPassword by remember(targetMember.id) { mutableStateOf("") }
+        var confirmPassword by remember(targetMember.id) { mutableStateOf("") }
+        var showNewPassword by remember(targetMember.id) { mutableStateOf(false) }
+        var showConfirmPassword by remember(targetMember.id) { mutableStateOf(false) }
+
+        val lengthError = if (newPassword.isNotEmpty()) PasswordHasher.validatePassword(newPassword) else null
+        val mismatchError = if (confirmPassword.isNotEmpty() && newPassword != confirmPassword) {
+            "Passwords do not match."
+        } else null
+        val canSubmit = newPassword.isNotEmpty() &&
+            confirmPassword.isNotEmpty() &&
+            lengthError == null &&
+            mismatchError == null
+
+        AlertDialog(
+            onDismissRequest = { changingPasswordStaff = null },
+            shape = RoundedCornerShape(24.dp),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = RoyalBlue.copy(alpha = 0.14f),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Key, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    Column {
+                        Text("Change Password", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${targetMember.name} • ${memberRole.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (targetMember.passwordUpdatedAtEpochMs > 0L) {
+                        Surface(
+                            color = EmeraldSuccess.copy(alpha = 0.10f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Last changed: ${MoneyUtils.formatDateTime(targetMember.passwordUpdatedAtEpochMs)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSuccess,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it },
+                        label = { Text("New Password *") },
+                        placeholder = { Text("Minimum 6 characters") },
+                        singleLine = true,
+                        isError = lengthError != null,
+                        supportingText = lengthError?.let { err -> { Text(err, color = CrimsonAlert) } },
+                        visualTransformation = if (showNewPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showNewPassword = !showNewPassword }) {
+                                Icon(
+                                    imageVector = if (showNewPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showNewPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("change_password_new_input")
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it },
+                        label = { Text("Confirm Password *") },
+                        placeholder = { Text("Re-enter new password") },
+                        singleLine = true,
+                        isError = mismatchError != null,
+                        supportingText = mismatchError?.let { err -> { Text(err, color = CrimsonAlert) } },
+                        visualTransformation = if (showConfirmPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showConfirmPassword = !showConfirmPassword }) {
+                                Icon(
+                                    imageVector = if (showConfirmPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showConfirmPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("change_password_confirm_input")
+                    )
+
+                    Text(
+                        "Passwords are protected with salted PBKDF2 hashing before saving.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        onChangeStaffPassword(targetMember.id, targetMember.name, newPassword)
+                        changingPasswordStaff = null
+                    },
+                    modifier = Modifier.testTag("confirm_change_password_button")
+                ) {
+                    Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Update Password", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { changingPasswordStaff = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1382,7 +1699,8 @@ private fun StaffUserCard(
     member: StaffMember,
     activeAdminCount: Int,
     canManageUsers: Boolean,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    onChangePassword: () -> Unit
 ) {
     val memberRole = UserRole.fromRaw(member.role)
     val isSoleActiveAdmin = memberRole == UserRole.ADMIN && member.active && activeAdminCount <= 1
@@ -1529,29 +1847,50 @@ private fun StaffUserCard(
                         }
                         StatusPill(memberRole.label, accentColor)
                     }
+                    LastUpdatedByTag(member.lastUpdatedBy)
                 }
 
                 if (canManageUsers) {
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                        OutlinedButton(
-                            onClick = onEdit,
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .height(28.dp)
-                                .testTag("edit_staff_${member.id}")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Filled.Edit,
-                                contentDescription = "Edit ${member.name}",
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                "Edit",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            OutlinedButton(
+                                onClick = onChangePassword,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .testTag("change_password_staff_${member.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Key,
+                                    contentDescription = "Change password for ${member.name}",
+                                    tint = if (member.passwordUpdatedAtEpochMs > 0L) EmeraldSuccess else RoyalBlue,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onEdit,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .testTag("edit_staff_${member.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = "Edit ${member.name}",
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    "Edit",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                     }
                 }

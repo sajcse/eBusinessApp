@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,27 +87,27 @@ fun DashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .testTag("dashboard_list"),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
             // 1. Executive Shop Banner
             item {
                 Card(
-                    shape = RoundedCornerShape(22.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
-                            .padding(18.dp)
+                            .padding(horizontal = 13.dp, vertical = 10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     text = state.activeShop.shopName,
-                                    style = MaterialTheme.typography.titleLarge,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     maxLines = 1,
@@ -134,13 +135,13 @@ fun DashboardScreen(
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.Person,
                                                 contentDescription = null,
                                                 tint = Color.White,
-                                                modifier = Modifier.size(13.dp)
+                                                modifier = Modifier.size(12.dp)
                                             )
                                             Text(
                                                 text = state.userNameWithRole,
@@ -167,7 +168,7 @@ fun DashboardScreen(
                                     )
                                     Text(
                                         text = MoneyUtils.formatBdt(kpi.cashBalancePaisa + kpi.bankAndMfsBalancePaisa, lang),
-                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                        style = MaterialTheme.typography.titleLarge.copy(
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -182,7 +183,7 @@ fun DashboardScreen(
                                     )
                                     Text(
                                         text = MoneyUtils.formatBdt(state.statements.netProfitPaisa, lang),
-                                        style = MaterialTheme.typography.titleMedium.copy(
+                                        style = MaterialTheme.typography.titleSmall.copy(
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -301,7 +302,7 @@ fun DashboardScreen(
                             value = MoneyUtils.formatBdt(kpi.bankAndMfsBalancePaisa, lang, compact = true),
                             icon = Icons.Filled.AccountBalance,
                             accentColor = IndigoAccent,
-                            subtitle = "Bank + bKash/Nagad",
+                            subtitle = "Bank + Bkash/Nagad/Rocket",
                             tag = "kpi_bank",
                             modifier = Modifier.weight(1f),
                             onClick = onOpenAccounting
@@ -313,7 +314,7 @@ fun DashboardScreen(
                             value = MoneyUtils.formatBdt(kpi.customerReceivablesPaisa, lang, compact = true),
                             icon = Icons.Filled.Payments,
                             accentColor = CobaltBlue,
-                            subtitle = "${state.customers.count { it.currentDuePaisa > 0 }} due customers",
+                            subtitle = "${state.dueCustomersCount} due customers",
                             tag = "kpi_receivables",
                             modifier = Modifier.weight(1f),
                             onClick = onOpenCustomers
@@ -323,7 +324,7 @@ fun DashboardScreen(
                             value = MoneyUtils.formatBdt(kpi.vendorPayablesPaisa, lang, compact = true),
                             icon = Icons.Filled.Payments,
                             accentColor = CrimsonAlert,
-                            subtitle = "${state.vendors.count { it.currentDuePaisa > 0 }} unpaid vendors",
+                            subtitle = "${state.unpaidVendorsCount} unpaid vendors",
                             tag = "kpi_payables",
                             modifier = Modifier.weight(1f),
                             onClick = onOpenVendors
@@ -441,7 +442,9 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         } else {
-                            val totalExp = maxOf(1L, state.expensesByCategory.sumOf { it.primaryValue })
+                            val totalExp = remember(state.expensesByCategory) {
+                                maxOf(1L, state.expensesByCategory.sumOf { it.primaryValue })
+                            }
                             state.expensesByCategory.take(5).forEach { cat ->
                                 val frac = (cat.primaryValue.toFloat() / totalExp.toFloat()).coerceIn(0f, 1f)
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -464,19 +467,36 @@ fun DashboardScreen(
                 }
             }
 
-            // 8. Top Selling Products
-            item {
+            // 8. Top Selling Products (ranked by units sold)
+            item(key = "dashboard_top_products") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = CardDefaults.outlinedCardBorder(),
                     shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("dashboard_top_products_card")
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Top Selling Products", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ErpStrings.tr(lang, "Top Selling Products", "সর্বাধিক বিক্রিত পণ্য"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            StatusPill(
+                                text = ErpStrings.tr(lang, "By Units", "ইউনিট অনুযায়ী"),
+                                color = EmeraldSuccess
+                            )
+                        }
                         if (state.topSellingProducts.isEmpty()) {
                             Text(
-                                text = "No completed sales yet. Create a Quick POS Sale to see top products.",
+                                text = ErpStrings.tr(
+                                    lang,
+                                    "No completed sales yet. Create a Quick POS Sale to see top products.",
+                                    "এখনো কোনো বিক্রয় নেই। টপ প্রোডাক্ট দেখতে একটি বিক্রয় তৈরি করুন।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -490,24 +510,143 @@ fun DashboardScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
                                     ) {
                                         StatusPill("#${idx + 1}", EmeraldSuccess)
                                         Column {
-                                            Text(prod.productName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                            Text("${prod.unitsSold} units sold", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                text = prod.productName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${MoneyUtils.formatBdt(prod.revenuePaisa, lang)} • GP ${MoneyUtils.formatBdt(prod.grossProfitPaisa, lang, compact = true)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            MoneyUtils.formatBdt(prod.revenuePaisa, lang),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily)
-                                        )
-                                        Text(
-                                            "GP ${MoneyUtils.formatBdt(prod.grossProfitPaisa, lang, compact = true)}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "${prod.unitsSold} ${ErpStrings.tr(lang, "units", "ইউনিট")}",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
                                             color = EmeraldSuccess
                                         )
+                                        Text(
+                                            text = ErpStrings.tr(lang, "sold", "বিক্রয়"),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 9. Top 10 Customers (ranked by highest sales amount)
+            item(key = "dashboard_top_customers") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = CardDefaults.outlinedCardBorder(),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenCustomers() }
+                        .testTag("dashboard_top_customers_card")
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = ErpStrings.tr(lang, "Top 10 Customers", "সেরা ১০ কাস্টমার"),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            StatusPill(
+                                text = ErpStrings.tr(lang, "By Sales", "বিক্রয় অনুযায়ী"),
+                                color = CobaltBlue
+                            )
+                        }
+                        if (state.topCustomers.isEmpty()) {
+                            Text(
+                                text = ErpStrings.tr(
+                                    lang,
+                                    "No customer sales yet. Complete a sale to see your top customers.",
+                                    "এখনো কোনো কাস্টমারের বিক্রয় নেই। সেরা কাস্টমার দেখতে একটি বিক্রয় সম্পন্ন করুন।"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            state.topCustomers.forEachIndexed { idx, cust ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("top_customer_row_${idx + 1}"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    ) {
+                                        StatusPill(
+                                            text = "#${idx + 1}",
+                                            color = when (idx) {
+                                                0 -> EmeraldSuccess
+                                                1, 2 -> CobaltBlue
+                                                else -> IndigoAccent
+                                            }
+                                        )
+                                        Column {
+                                            Text(
+                                                text = cust.customerName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${cust.orderCount} ${if (cust.orderCount == 1) ErpStrings.tr(lang, "invoice", "ইনভয়েস") else ErpStrings.tr(lang, "invoices", "ইনভয়েস")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = MoneyUtils.formatBdt(cust.totalSalesPaisa, lang),
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (cust.duePaisa > 0L) {
+                                            Text(
+                                                text = "${ErpStrings.tr(lang, "Due", "বাকি")} ${MoneyUtils.formatBdt(cust.duePaisa, lang, compact = true)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = CrimsonAlert
+                                            )
+                                        } else {
+                                            Text(
+                                                text = ErpStrings.tr(lang, "Paid", "পরিশোধিত"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = EmeraldSuccess
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -72,7 +72,7 @@ object AuditTrailEngine {
         "${po.poNumber} • ${po.vendorName} • ${po.status} • Total ${MoneyUtils.formatBdt(po.totalPaisa)} (Paid ${MoneyUtils.formatBdt(po.paidPaisa)}, Due ${MoneyUtils.formatBdt(po.duePaisa)})"
 
     fun expenseSnapshot(exp: ExpenseRecord): String =
-        "${exp.expenseNumber} • ${exp.category} • ${exp.description} • ${MoneyUtils.formatBdt(exp.amountPaisa)} (${exp.status})"
+        "${exp.expenseNumber} • ${exp.category} • ${exp.description} • ${MoneyUtils.formatBdt(exp.amountPaisa)} (Paid ${MoneyUtils.formatBdt(exp.effectivePaidPaisa())}, ${exp.paymentMethod}, ${exp.status})"
 
     fun accountSnapshot(acct: LedgerAccount): String =
         "${acct.code} • ${acct.name} (${acct.accountType}) • Bal ${MoneyUtils.formatBdt(acct.balancePaisa)}"

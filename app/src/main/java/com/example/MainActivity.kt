@@ -5,7 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -23,26 +31,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.PointOfSale
-import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PointOfSale
-import androidx.compose.material.icons.outlined.ShoppingCart
+import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material.icons.outlined.SpaceDashboard
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.PointOfSale
+import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.SpaceDashboard
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -52,6 +59,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -62,12 +71,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -78,11 +93,19 @@ import com.example.data.demo.DemoErpSandbox
 import com.example.data.remote.ErpBaseRepository
 import com.example.data.remote.ErpFinanceRepository
 import com.example.data.remote.ErpTradeRepository
+import com.example.data.remote.FirebaseSessionStatus
 import com.example.data.remote.authStateFlow
+import com.example.data.remote.finalizeAccountSignOutAndClearCredentials
 import com.example.data.remote.onGoogleSignInClicked
+import com.example.data.remote.reauthenticateWithGoogle
 import com.example.data.remote.signOutUser
+import com.example.data.remote.verifyFirebaseUserStillValid
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.domain.ErpStrings
+import com.example.domain.UserRole
 import com.example.ui.screens.AccountingScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ContactsScreen
@@ -116,24 +139,130 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
     var isDemoMode by remember { mutableStateOf(false) }
+    var isLoadingDemo by remember { mutableStateOf(false) }
+    var preloadedDemoSandbox by remember { mutableStateOf<DemoErpSandbox?>(null) }
     var demoSessionNonce by remember { mutableIntStateOf(0) }
+    var liveSessionNonce by remember { mutableIntStateOf(0) }
+    var skipAutoSignIn by remember { mutableStateOf(false) }
+    var authNoticeMessage by remember { mutableStateOf<String?>(null) }
+    var authNoticeIsSuccess by remember { mutableStateOf(false) }
+    var isSelfDeletingAccount by remember { mutableStateOf(false) }
+    var lastExplicitSignInMs by remember { mutableStateOf(0L) }
+    var hadSignedOutSinceLaunch by remember { mutableStateOf(auth.currentUser == null) }
 
-    LaunchedEffect(user) {
-        if (user != null) isDemoMode = false
+    fun triggerFirebaseAccountValidation() {
+        if (isSelfDeletingAccount) return
+        // Avoid racing ON_RESUME immediately after the Google Sign-In sheet finishes
+        if (System.currentTimeMillis() - lastExplicitSignInMs < 10_000L) return
+        val activeUser = auth.currentUser ?: return
+        val checkedUid = activeUser.uid
+        scope.launch {
+            if (!isSelfDeletingAccount &&
+                verifyFirebaseUserStillValid(activeUser) == FirebaseSessionStatus.REVOKED_OR_DELETED &&
+                auth.currentUser?.uid == checkedUid
+            ) {
+                skipAutoSignIn = true
+                liveSessionNonce += 1
+                authNoticeIsSuccess = false
+                authNoticeMessage = "This account was deleted or disabled in Firebase. Please sign in with a valid account."
+                signOutUser(credentialManager, scope)
+            }
+        }
+    }
+
+    LaunchedEffect(user?.uid, liveSessionNonce) {
+        if (user == null) {
+            hadSignedOutSinceLaunch = true
+        } else {
+            val sessionUid = user.uid
+            isDemoMode = false
+            isSelfDeletingAccount = false
+            authNoticeMessage = null
+            authNoticeIsSuccess = false
+            // If user just signed in during this app session (null -> user), give a 10s grace window
+            // before the first background reload check; if cached from cold start, verify immediately.
+            if (hadSignedOutSinceLaunch || (System.currentTimeMillis() - lastExplicitSignInMs) in 0L..9_999L) {
+                lastExplicitSignInMs = System.currentTimeMillis()
+                hadSignedOutSinceLaunch = false
+                delay(10_000L)
+            }
+            // Server-side check + gentle 30s background check while foregrounded
+            while (true) {
+                val activeUser = auth.currentUser
+                if (activeUser == null || activeUser.uid != sessionUid) break
+                if (!isSelfDeletingAccount &&
+                    verifyFirebaseUserStillValid(activeUser) == FirebaseSessionStatus.REVOKED_OR_DELETED &&
+                    auth.currentUser?.uid == sessionUid
+                ) {
+                    skipAutoSignIn = true
+                    liveSessionNonce += 1
+                    authNoticeIsSuccess = false
+                    authNoticeMessage = "This account was deleted or disabled in Firebase. Please sign in with a valid account."
+                    signOutUser(credentialManager, scope)
+                    break
+                }
+                delay(30_000L)
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, user?.uid, liveSessionNonce) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && auth.currentUser != null && !isSelfDeletingAccount) {
+                triggerFirebaseAccountValidation()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (user == null && !isDemoMode) {
         SmartShopErpTheme(darkTheme = false) {
             AuthScreen(
-                onAuthSuccess = { isDemoMode = false },
+                onAuthSuccess = {
+                    lastExplicitSignInMs = System.currentTimeMillis()
+                    isDemoMode = false
+                    isLoadingDemo = false
+                    preloadedDemoSandbox = null
+                    skipAutoSignIn = false
+                    authNoticeMessage = null
+                    authNoticeIsSuccess = false
+                },
                 onExploreDemo = {
-                    demoSessionNonce += 1
-                    isDemoMode = true
-                }
+                    if (!isLoadingDemo) {
+                        isLoadingDemo = true
+                        authNoticeMessage = null
+                        authNoticeIsSuccess = false
+                        scope.launch {
+                            try {
+                                val sandbox = withContext(Dispatchers.Default) {
+                                    DemoErpSandbox()
+                                }
+                                preloadedDemoSandbox = sandbox
+                                demoSessionNonce += 1
+                                isDemoMode = true
+                            } catch (e: Exception) {
+                                authNoticeIsSuccess = false
+                                authNoticeMessage = e.localizedMessage ?: "Failed to start Demo Mode. Please try again."
+                            } finally {
+                                isLoadingDemo = false
+                            }
+                        }
+                    }
+                },
+                isDemoLoading = isLoadingDemo,
+                allowAutoSignIn = !skipAutoSignIn,
+                noticeMessage = authNoticeMessage,
+                noticeIsSuccess = authNoticeIsSuccess
             )
         }
     } else if (user == null && isDemoMode) {
@@ -143,22 +272,66 @@ fun AppRoot() {
                 currentUserId = "demo_local_user",
                 isDemoMode = true,
                 sessionKey = demoKey,
-                onExitDemo = { isDemoMode = false }
+                preloadedDemoSandbox = preloadedDemoSandbox,
+                onExitDemo = {
+                    skipAutoSignIn = true
+                    preloadedDemoSandbox = null
+                    isDemoMode = false
+                },
+                onSignedOut = {
+                    skipAutoSignIn = true
+                    preloadedDemoSandbox = null
+                    isDemoMode = false
+                }
             )
         }
-    } else {
-        val uid = user!!.uid
-        key(uid) {
+    } else if (user != null) {
+        val uid = user.uid
+        val liveKey = "live_${uid}_$liveSessionNonce"
+        key(liveKey) {
             AuthenticatedErpShell(
                 currentUserId = uid,
                 isDemoMode = false,
-                sessionKey = uid,
-                onExitDemo = {}
+                sessionKey = liveKey,
+                onExitDemo = {},
+                onSignedOut = {
+                    skipAutoSignIn = true
+                    liveSessionNonce += 1
+                },
+                onRequestAuthRevalidation = { triggerFirebaseAccountValidation() },
+                onWorkspaceDeletedExternally = {
+                    if (!isSelfDeletingAccount) {
+                        skipAutoSignIn = true
+                        liveSessionNonce += 1
+                        authNoticeIsSuccess = false
+                        authNoticeMessage = "Your user workspace was deleted from Firebase. Please sign in again."
+                        signOutUser(credentialManager, scope)
+                    }
+                },
+                onAccountDeletionStarted = {
+                    isSelfDeletingAccount = true
+                    skipAutoSignIn = true
+                },
+                onAccountDeletionFailed = {
+                    isSelfDeletingAccount = false
+                },
+                onAccountDeletionCompleted = {
+                    skipAutoSignIn = true
+                    liveSessionNonce += 1
+                    isDemoMode = false
+                    authNoticeIsSuccess = true
+                    authNoticeMessage = "Your account and all shop data were permanently deleted."
+                    scope.launch {
+                        finalizeAccountSignOutAndClearCredentials(credentialManager)
+                        isSelfDeletingAccount = false
+                    }
+                }
             )
         }
     }
 }
 
+@Immutable
 private data class NavTab(
     val id: String,
     val label: String,
@@ -172,7 +345,14 @@ private fun AuthenticatedErpShell(
     currentUserId: String,
     isDemoMode: Boolean,
     sessionKey: String,
-    onExitDemo: () -> Unit
+    preloadedDemoSandbox: DemoErpSandbox? = null,
+    onExitDemo: () -> Unit,
+    onSignedOut: () -> Unit,
+    onRequestAuthRevalidation: () -> Unit = {},
+    onWorkspaceDeletedExternally: () -> Unit = {},
+    onAccountDeletionStarted: () -> Unit = {},
+    onAccountDeletionFailed: () -> Unit = {},
+    onAccountDeletionCompleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -188,7 +368,7 @@ private fun AuthenticatedErpShell(
                         tradeRepo = null,
                         financeRepo = null,
                         currentUserId = currentUserId,
-                        demoSandbox = DemoErpSandbox()
+                        demoSandbox = preloadedDemoSandbox ?: DemoErpSandbox()
                     )
                 } else {
                     val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
@@ -210,6 +390,12 @@ private fun AuthenticatedErpShell(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    DisposableEffect(sessionKey) {
+        onDispose {
+            viewModel.stopAllListeners()
+        }
+    }
+
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (msg != null) {
@@ -218,10 +404,30 @@ private fun AuthenticatedErpShell(
         }
     }
 
+    LaunchedEffect(state.authRevalidationNonce) {
+        if (!isDemoMode && state.authRevalidationNonce > 0) {
+            onRequestAuthRevalidation()
+        }
+    }
+
+    LaunchedEffect(state.workspaceDeletedExternally) {
+        if (!isDemoMode && state.workspaceDeletedExternally) {
+            onWorkspaceDeletedExternally()
+        }
+    }
+
     var selectedTab by remember { mutableIntStateOf(0) }
     var activeMoreSubRoute by remember { mutableStateOf<String?>(null) }
     var accountingInitialTab by remember { mutableIntStateOf(0) }
     var inventoryLowStockFilter by remember { mutableStateOf(false) }
+
+    val isAdmin = state.activeRole == UserRole.ADMIN
+    val adminOnlyRoutes = remember { setOf("accounting", "settings", "shop_creation", "user_access") }
+    LaunchedEffect(isAdmin, activeMoreSubRoute) {
+        if (!isAdmin && activeMoreSubRoute in adminOnlyRoutes) {
+            activeMoreSubRoute = null
+        }
+    }
 
     // BackHandler returns from More sub-screens back to More Hub or Dashboard cleanly
     BackHandler(enabled = activeMoreSubRoute != null || selectedTab != 0) {
@@ -233,15 +439,42 @@ private fun AuthenticatedErpShell(
     }
 
     val lang = state.language
-    val navTabs = listOf(
-        NavTab("home", ErpStrings.navHome(lang), Icons.Filled.Home, Icons.Outlined.Home),
-        NavTab("sales", ErpStrings.navSales(lang), Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
-        NavTab("purchase", ErpStrings.navPurchase(lang), Icons.Filled.ShoppingCart, Icons.Outlined.ShoppingCart),
-        NavTab("inventory", ErpStrings.navInventory(lang), Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-        NavTab("more", ErpStrings.navMore(lang), Icons.Filled.GridView, Icons.Outlined.GridView)
-    )
+    val navTabs = remember(lang) {
+        listOf(
+            NavTab("home", ErpStrings.navHome(lang), Icons.Rounded.SpaceDashboard, Icons.Outlined.SpaceDashboard),
+            NavTab("sales", ErpStrings.navSales(lang), Icons.Rounded.PointOfSale, Icons.Outlined.PointOfSale),
+            NavTab("purchase", ErpStrings.navPurchase(lang), Icons.Rounded.ShoppingBag, Icons.Outlined.ShoppingBag),
+            NavTab("inventory", ErpStrings.navInventory(lang), Icons.Rounded.Inventory2, Icons.Outlined.Inventory2),
+            NavTab("more", ErpStrings.navMore(lang), Icons.Rounded.GridView, Icons.Outlined.GridView)
+        )
+    }
 
     SmartShopErpTheme(darkTheme = state.darkMode) {
+        if (state.isStaffSessionLocked) {
+            AuthScreen(
+                onAuthSuccess = {
+                    viewModel.resumeAsGoogleOwner()
+                },
+                onExploreDemo = {},
+                allowAutoSignIn = false,
+                linkedShopName = state.activeShop.shopName.ifBlank { "Your Shop" },
+                availableShops = state.shops,
+                selectedShopId = state.activeShop.id,
+                onSelectShop = viewModel::switchShop,
+                isDemoShopLinked = isDemoMode,
+                onEmailPhoneLogin = viewModel::loginWithShopCredentials,
+                onDisconnectWorkspace = {
+                    onSignedOut()
+                    if (isDemoMode) {
+                        onExitDemo()
+                    } else {
+                        signOutUser(credentialManager, scope)
+                    }
+                },
+                noticeMessage = state.sessionLockReason
+            )
+            return@SmartShopErpTheme
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 700.dp
 
@@ -250,27 +483,15 @@ private fun AuthenticatedErpShell(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!useRail && activeMoreSubRoute == null) {
-                        NavigationBar {
-                            navTabs.forEachIndexed { idx, tab ->
-                                val selected = selectedTab == idx
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        selectedTab = idx
-                                        activeMoreSubRoute = null
-                                        if (idx != 3) inventoryLowStockFilter = false
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
-                                    },
-                                    label = { Text(tab.label) },
-                                    modifier = Modifier.testTag("nav_tab_${tab.id}")
-                                )
+                        ModernCompactBottomBar(
+                            tabs = navTabs,
+                            selectedIndex = selectedTab,
+                            onSelect = { idx ->
+                                selectedTab = idx
+                                activeMoreSubRoute = null
+                                if (idx != 3) inventoryLowStockFilter = false
                             }
-                        }
+                        )
                     }
                 }
             ) { innerPadding ->
@@ -407,26 +628,32 @@ private fun AuthenticatedErpShell(
                                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                             } else if (activeMoreSubRoute != null) {
                                 when (activeMoreSubRoute) {
-                                    "accounting" -> AccountingScreen(
-                                        state = state,
-                                        initialTab = accountingInitialTab,
-                                        onBack = {
-                                            accountingInitialTab = 0
-                                            activeMoreSubRoute = null
-                                        },
-                                        onPostManualJournal = viewModel::postManualJournal,
-                                        onReverseJournal = viewModel::reverseJournalEntry,
-                                        onTransferFunds = viewModel::transferFunds,
-                                        onAddAccount = viewModel::addLedgerAccount,
-                                        onRenameAccount = viewModel::renameLedgerAccount,
-                                        onDeleteAccount = viewModel::deleteLedgerAccount,
-                                        onDeleteJournals = viewModel::deleteJournalEntries
-                                    )
+                                    "accounting" -> if (isAdmin) {
+                                        AccountingScreen(
+                                            state = state,
+                                            initialTab = accountingInitialTab,
+                                            onBack = {
+                                                accountingInitialTab = 0
+                                                activeMoreSubRoute = null
+                                            },
+                                            onPostManualJournal = viewModel::postManualJournal,
+                                            onReverseJournal = viewModel::reverseJournalEntry,
+                                            onTransferFunds = viewModel::transferFunds,
+                                            onAddAccount = viewModel::addLedgerAccount,
+                                            onRenameAccount = viewModel::renameLedgerAccount,
+                                            onDeleteAccount = viewModel::deleteLedgerAccount,
+                                            onDeleteJournals = viewModel::deleteJournalEntries
+                                        )
+                                    }
                                     "expenses" -> ExpensesScreen(
                                         state = state,
                                         onBack = { activeMoreSubRoute = null },
-                                        onCreateExpense = viewModel::createExpense,
-                                        onAdvanceExpense = viewModel::advanceExpense,
+                                        onCreateExpense = { cat, desc, amt, method, ref, payNow, initialPaid ->
+                                            viewModel.createExpense(cat, desc, amt, method, ref, payNow, initialPaid)
+                                        },
+                                        onAdvanceExpense = { id, action, method, payAmt ->
+                                            viewModel.advanceExpense(id, action, method, payAmt)
+                                        },
                                         onUpdateExpense = viewModel::updateExpense,
                                         onDeleteExpenses = viewModel::deleteExpenses
                                     )
@@ -452,58 +679,73 @@ private fun AuthenticatedErpShell(
                                             viewModel.payVendor(contact.id, contact.name, null, methodCode, amount, note)
                                         }
                                     )
-                                    "shop_creation" -> ShopCreationScreen(
-                                        state = state,
-                                        onBack = { activeMoreSubRoute = null },
-                                        onSwitchShop = viewModel::switchShop,
-                                        onCreateShop = viewModel::createNewShop,
-                                        onUpdateShopSettings = viewModel::updateShopSettings,
-                                        onAddPaymentMethod = viewModel::addPaymentMethod,
-                                        onRemovePaymentMethod = viewModel::removePaymentMethod,
-                                        onAddUnitOfMeasure = viewModel::addUnitOfMeasure,
-                                        onRemoveUnitOfMeasure = viewModel::removeUnitOfMeasure,
-                                        onAddLocation = viewModel::addLocation,
-                                        onRemoveLocation = viewModel::removeLocation
-                                    )
-                                    "user_access" -> UserAccessScreen(
-                                        state = state,
-                                        onBack = { activeMoreSubRoute = null },
-                                        onSwitchRole = viewModel::switchRole,
-                                        onUpdateRolePermissions = viewModel::updateRolePermissions,
-                                        onResetRolePermissions = viewModel::resetRolePermissions,
-                                        onAddStaff = viewModel::addStaffMember,
-                                        onUpdateStaff = viewModel::updateStaffMember,
-                                        onDeleteStaff = viewModel::deleteStaffMember
-                                    )
-                                    "settings" -> SettingsScreen(
-                                        state = state,
-                                        onBack = { activeMoreSubRoute = null },
-                                        onSetLanguage = viewModel::setLanguage,
-                                        onSetDarkMode = viewModel::setDarkMode,
-                                        onOpenShopCreation = { activeMoreSubRoute = "shop_creation" },
-                                        onOpenUserAccess = { activeMoreSubRoute = "user_access" },
-                                        onOpenAuditTrail = {
-                                            accountingInitialTab = 3
-                                            activeMoreSubRoute = "accounting"
-                                        },
-                                        onBuildBackupJson = viewModel::buildBackupJson,
-                                        onSignOut = {
-                                            if (isDemoMode) {
-                                                onExitDemo()
-                                            } else {
-                                                signOutUser(credentialManager, scope)
-                                            }
-                                        },
-                                        onDeleteAccountPermanently = {
-                                            if (isDemoMode) {
-                                                onExitDemo()
-                                            } else {
-                                                viewModel.deleteAccountPermanently {
+                                    "shop_creation" -> if (isAdmin) {
+                                        ShopCreationScreen(
+                                            state = state,
+                                            onBack = { activeMoreSubRoute = null },
+                                            onSwitchShop = viewModel::switchShop,
+                                            onCreateShop = viewModel::createNewShop,
+                                            onDeleteShop = viewModel::deleteShop,
+                                            onUpdateShopSettings = viewModel::updateShopSettings,
+                                            onAddPaymentMethod = viewModel::addPaymentMethod,
+                                            onRemovePaymentMethod = viewModel::removePaymentMethod,
+                                            onAddUnitOfMeasure = viewModel::addUnitOfMeasure,
+                                            onRemoveUnitOfMeasure = viewModel::removeUnitOfMeasure,
+                                            onAddLocation = viewModel::addLocation,
+                                            onRemoveLocation = viewModel::removeLocation
+                                        )
+                                    }
+                                    "user_access" -> if (isAdmin) {
+                                        UserAccessScreen(
+                                            state = state,
+                                            onBack = { activeMoreSubRoute = null },
+                                            onSwitchRole = viewModel::switchRole,
+                                            onUpdateRolePermissions = viewModel::updateRolePermissions,
+                                            onResetRolePermissions = viewModel::resetRolePermissions,
+                                            onAddStaff = viewModel::addStaffMember,
+                                            onUpdateStaff = viewModel::updateStaffMember,
+                                            onChangeStaffPassword = viewModel::changeStaffPassword,
+                                            onDeleteStaff = viewModel::deleteStaffMember
+                                        )
+                                    }
+                                    "settings" -> if (isAdmin) {
+                                        SettingsScreen(
+                                            state = state,
+                                            onBack = { activeMoreSubRoute = null },
+                                            onOpenShopCreation = { activeMoreSubRoute = "shop_creation" },
+                                            onOpenUserAccess = { activeMoreSubRoute = "user_access" },
+                                            onOpenAuditTrail = {
+                                                accountingInitialTab = 3
+                                                activeMoreSubRoute = "accounting"
+                                            },
+                                            onBuildBackupJson = viewModel::buildBackupJson,
+                                            onSignOut = {
+                                                onSignedOut()
+                                                if (isDemoMode) {
+                                                    onExitDemo()
+                                                } else {
                                                     signOutUser(credentialManager, scope)
                                                 }
+                                            },
+                                            onDeleteAccountPermanently = {
+                                                if (isDemoMode) {
+                                                    onSignedOut()
+                                                    onExitDemo()
+                                                } else {
+                                                    viewModel.deleteAccountPermanently(
+                                                        reauthenticateIfNeeded = {
+                                                            reauthenticateWithGoogle(context, credentialManager)
+                                                        },
+                                                        onBeforeDelete = onAccountDeletionStarted,
+                                                        onDeleteFailed = onAccountDeletionFailed,
+                                                        onDeleted = {
+                                                            onAccountDeletionCompleted()
+                                                        }
+                                                    )
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                             } else {
                                 when (selectedTab) {
@@ -521,9 +763,15 @@ private fun AuthenticatedErpShell(
                                             activeMoreSubRoute = "expenses"
                                         },
                                         onOpenAccounting = {
-                                            selectedTab = 4
-                                            accountingInitialTab = 0
-                                            activeMoreSubRoute = "accounting"
+                                            if (isAdmin) {
+                                                selectedTab = 4
+                                                accountingInitialTab = 0
+                                                activeMoreSubRoute = "accounting"
+                                            } else {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("Accounting is restricted to Admin accounts only.")
+                                                }
+                                            }
                                         },
                                         onOpenCustomers = {
                                             selectedTab = 4
@@ -569,13 +817,127 @@ private fun AuthenticatedErpShell(
                                     4 -> MoreHubScreen(
                                         state = state,
                                         onNavigate = { route ->
+                                            if (!isAdmin && route in adminOnlyRoutes) return@MoreHubScreen
                                             if (route == "accounting") accountingInitialTab = 0
                                             activeMoreSubRoute = route
+                                        },
+                                        onSetLanguage = viewModel::setLanguage,
+                                        onSetDarkMode = viewModel::setDarkMode,
+                                        onSwitchUserLogout = {
+                                            activeMoreSubRoute = null
+                                            selectedTab = 0
+                                            viewModel.lockSessionForUserSwitch()
+                                        },
+                                        onFullSignOut = {
+                                            onSignedOut()
+                                            if (isDemoMode) {
+                                                onExitDemo()
+                                            } else {
+                                                signOutUser(credentialManager, scope)
+                                            }
                                         }
                                     )
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModernCompactBottomBar(
+    tabs: List<NavTab>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val selected = idx == selectedIndex
+                    val pillWidth by animateDpAsState(
+                        targetValue = if (selected) 44.dp else 28.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "nav_pill_w"
+                    )
+                    val indicatorWidth by animateDpAsState(
+                        targetValue = if (selected) 18.dp else 0.dp,
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                        label = "nav_top_ind_w"
+                    )
+                    val iconTint by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        label = "nav_icon_tint"
+                    )
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                        label = "nav_pill_bg"
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(idx) }
+                            .testTag("nav_tab_${tab.id}"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(indicatorWidth)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(pillWidth)
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(pillBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = iconTint,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

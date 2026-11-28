@@ -31,14 +31,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,16 +47,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.ExportManager
-import com.example.domain.AppLanguage
 import com.example.domain.ErpStrings
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
+import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.StatusPill
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
@@ -69,8 +69,6 @@ import com.example.ui.theme.RoyalBlue
 fun SettingsScreen(
     state: ErpUiState,
     onBack: () -> Unit,
-    onSetLanguage: (AppLanguage) -> Unit,
-    onSetDarkMode: (Boolean) -> Unit,
     onOpenShopCreation: () -> Unit,
     onOpenUserAccess: () -> Unit,
     onOpenAuditTrail: () -> Unit,
@@ -84,6 +82,7 @@ fun SettingsScreen(
     val canDeleteClientAccount = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_CLIENT_ACCOUNT, shop.rolePermissions)
 
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         SubScreenTopBar(title = ErpStrings.settings(lang), onBack = onBack)
@@ -144,31 +143,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Language & Theme
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = CardDefaults.outlinedCardBorder(),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Appearance & Localization", style = MaterialTheme.typography.titleMedium)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Language (English / বাংলা)", style = MaterialTheme.typography.bodyMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(selected = lang == AppLanguage.EN, onClick = { onSetLanguage(AppLanguage.EN) }, label = { Text("English") })
-                                FilterChip(selected = lang == AppLanguage.BN, onClick = { onSetLanguage(AppLanguage.BN) }, label = { Text("বাংলা") })
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Dark Mode", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = state.darkMode, onCheckedChange = onSetDarkMode, modifier = Modifier.testTag("dark_mode_switch"))
-                        }
-                    }
-                }
-            }
-
-            // 2. Quick Links to Dedicated Administration Menus
+            // 1. Quick Links to Dedicated Administration Menus
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -186,13 +161,14 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(Icons.Filled.Storefront, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(22.dp))
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(ErpStrings.shopCreation(lang), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     "${state.shops.size} shop(s) • Active: ${shop.shopName}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                LastUpdatedByTag(shop.lastUpdatedBy)
                             }
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open Shop Creation")
                         }
@@ -258,8 +234,15 @@ fun SettingsScreen(
                                     StatusPill(log.actorRole, EmeraldSuccess)
                                 }
                                 Text(log.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                log.createdAt?.toDate()?.time?.let { t ->
-                                    Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    LastUpdatedByTag(log.lastUpdatedBy)
+                                    log.createdAt?.toDate()?.time?.let { t ->
+                                        Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
                             }
@@ -272,7 +255,7 @@ fun SettingsScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
-                        onClick = onSignOut,
+                        onClick = { showSignOutConfirm = true },
                         colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("sign_out_button")
@@ -310,15 +293,25 @@ fun SettingsScreen(
                                 )
                             }
                             Button(
-                                enabled = canDeleteClientAccount,
+                                enabled = canDeleteClientAccount && !state.isDeletingAccount,
                                 onClick = { showDeleteAccountDialog = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("delete_account_permanently_button")
                             ) {
-                                Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Delete Account Permanently")
+                                if (state.isDeletingAccount) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("Deleting Account & Data...")
+                                } else {
+                                    Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Delete Account Permanently")
+                                }
                             }
                         }
                     }
@@ -368,6 +361,47 @@ fun SettingsScreen(
                 ) { Text("Delete Forever") }
             },
             dismissButton = { TextButton(onClick = { showDeleteAccountDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showSignOutConfirm = false },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CrimsonAlert, modifier = Modifier.size(22.dp))
+                    Text(if (state.isDemoMode) "Exit Demo Mode?" else "Confirm Log Out", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Text(
+                    text = if (state.isDemoMode) {
+                        "Are you sure you want to exit Demo Mode and return to the Sign-In screen?"
+                    } else {
+                        "Are you sure you want to sign out${state.userProfile?.email?.takeIf { it.isNotBlank() }?.let { " of $it" }.orEmpty()}? You can sign in again with another account."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutConfirm = false
+                        onSignOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("settings_confirm_logout_button")
+                ) {
+                    Text(if (state.isDemoMode) "Exit Demo" else "Log Out", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSignOutConfirm = false }) { Text("Cancel") }
+            }
         )
     }
 }

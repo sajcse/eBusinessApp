@@ -601,6 +601,233 @@ test("Custom accounts, payment methods, UoM, locations, location-wise stock, tra
   await assertSucceeds(userRef.delete());
 });
 
+test("Staff password hash updates and shop deletion enforce owner-only and schema validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(10000);
 
+  const staffRef = aliceDb
+    .collection("users").doc(ALICE_UID)
+    .collection("shops").doc(SHOP_A)
+    .collection("staff").doc("staff_sales_1");
+
+  await assertSucceeds(
+    staffRef.set({
+      shopId: SHOP_A,
+      name: "Karim Ahmed",
+      email: "karim@smartshop.bd",
+      phone: "+8801711000111",
+      role: "SALESPERSON",
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner can update salted PBKDF2 password hash metadata
+  await assertSucceeds(
+    staffRef.update({
+      passwordHash: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      passwordSalt: "0123456789abcdef0123456789abcdef",
+      passwordUpdatedAtEpochMs: Date.now() - 1000,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Reject cross-user password tampering
+  await assertFails(
+    bobDb
+      .collection("users").doc(ALICE_UID)
+      .collection("shops").doc(SHOP_A)
+      .collection("staff").doc("staff_sales_1")
+      .update({
+        passwordHash: "sha256:deadbeef",
+        passwordSalt: "deadbeef",
+        passwordUpdatedAtEpochMs: Date.now() - 1000,
+        updatedAt: pastDate(500),
+      })
+  );
+
+  // Reject oversized hash or negative timestamp
+  await assertFails(
+    staffRef.update({
+      passwordHash: "x".repeat(150),
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    staffRef.update({
+      passwordUpdatedAtEpochMs: -1,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Shop deletion: only owner can delete shop and its staff subcollection
+  const shopBRef = aliceDb.collection("users").doc(ALICE_UID).collection("shops").doc(SHOP_B);
+  await assertSucceeds(
+    shopBRef.set({
+      ownerId: ALICE_UID,
+      shopName: "Chittagong Branch",
+      address: "Agrabad",
+      phone: "+8801811000000",
+      currencyCode: "BDT",
+      currencySymbol: "৳",
+      timezone: "Asia/Dhaka",
+      invoicePrefix: "CTG",
+      defaultVatRateBps: 500,
+      allowNegativeStock: false,
+      requireExpenseApproval: true,
+      financialYear: "2026-2027",
+      fiscalLockEpochMs: 0,
+      seeded: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("shops").doc(SHOP_B).delete());
+  await assertSucceeds(shopBRef.delete());
+});
+
+test("lastUpdatedBy is accepted on create and update and rejects oversized or non-string values", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate(10000);
+  const shopRef = aliceDb.collection("users").doc(ALICE_UID).collection("shops").doc(SHOP_A);
+  const prodRef = shopRef.collection("products").doc("prod_audit_1");
+
+  await assertSucceeds(
+    prodRef.set({
+      shopId: SHOP_A,
+      name: "Soybean Oil 5L",
+      sku: "OIL-5L",
+      barcode: "",
+      categoryId: "cat_1",
+      categoryName: "Grocery",
+      brand: "Rupchanda",
+      unit: "Bottle",
+      locationName: "Main Warehouse",
+      purchasePricePaisa: 80000,
+      salesPricePaisa: 92000,
+      costPricePaisa: 80000,
+      openingStock: 10,
+      minStock: 2,
+      currentStock: 10,
+      status: "ACTIVE",
+      lastUpdatedBy: "Tanvir Ahmed",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    prodRef.update({
+      currentStock: 15,
+      lastUpdatedBy: "Nusrat Jahan",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  await assertFails(
+    prodRef.update({
+      currentStock: 16,
+      lastUpdatedBy: "x".repeat(101),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  await assertFails(
+    prodRef.update({
+      currentStock: 17,
+      lastUpdatedBy: 12345,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Expenses support partial payment progression (PARTIAL_PAID -> PAID) and enforce paidPaisa bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(10000);
+  const expRef = aliceDb
+    .collection("users").doc(ALICE_UID)
+    .collection("shops").doc(SHOP_A)
+    .collection("expenses").doc("exp_partial_1");
+
+  // Create partially paid expense succeeds
+  await assertSucceeds(
+    expRef.set({
+      shopId: SHOP_A,
+      expenseNumber: "EXP-20001",
+      category: "Shop Rent",
+      description: "Banani rent installment",
+      amountPaisa: 1500000,
+      paidPaisa: 500000,
+      paymentMethod: "CASH",
+      status: "PARTIAL_PAID",
+      dateEpochMs: Date.now() - 2000,
+      receiptRef: "RENT-PART-1",
+      idempotencyKey: "exp_partial_1",
+      lastUpdatedBy: "Demo Owner",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Overpaying above amountPaisa MUST fail
+  await assertFails(
+    expRef.update({
+      paidPaisa: 1600000,
+      status: "PAID",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Negative paidPaisa MUST fail
+  await assertFails(
+    expRef.update({
+      paidPaisa: -100,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Second partial payment (SPLIT method) succeeds
+  await assertSucceeds(
+    expRef.update({
+      paidPaisa: 1000000,
+      paymentMethod: "SPLIT",
+      status: "PARTIAL_PAID",
+      lastUpdatedBy: "Demo Owner",
+      updatedAt: pastDate(800),
+    })
+  );
+
+  // Final settlement transitions to PAID
+  await assertSucceeds(
+    expRef.update({
+      paidPaisa: 1500000,
+      paymentMethod: "SPLIT",
+      status: "PAID",
+      lastUpdatedBy: "Demo Owner",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Once PAID, further mutations MUST fail
+  await assertFails(
+    expRef.update({
+      paidPaisa: 1000000,
+      status: "PARTIAL_PAID",
+      updatedAt: pastDate(200),
+    })
+  );
+
+  // Non-owner cannot read or delete expense
+  await assertFails(
+    bobDb
+      .collection("users").doc(ALICE_UID)
+      .collection("shops").doc(SHOP_A)
+      .collection("expenses").doc("exp_partial_1")
+      .get()
+  );
+});
 
 

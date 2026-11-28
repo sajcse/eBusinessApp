@@ -202,7 +202,7 @@
     },
     "ExpenseRecord": {
       "title": "ExpenseRecord",
-      "description": "Daily shop expense entry with approval workflow",
+      "description": "Daily shop expense entry with approval and partial payment workflow",
       "type": "object",
       "properties": {
         "shopId": { "type": "string" },
@@ -210,8 +210,9 @@
         "category": { "type": "string" },
         "description": { "type": "string" },
         "amountPaisa": { "type": "integer" },
-        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK", "MFS", "UNPAID"] },
-        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "APPROVED", "PAID", "UNPAID", "REJECTED"] },
+        "paidPaisa": { "type": "integer" },
+        "paymentMethod": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "SUBMITTED", "APPROVED", "PARTIAL_PAID", "PAID", "UNPAID", "REJECTED"] },
         "dateEpochMs": { "type": "integer" },
         "receiptRef": { "type": "string" },
         "idempotencyKey": { "type": "string" },
@@ -286,6 +287,9 @@
         "phone": { "type": "string" },
         "role": { "type": "string", "enum": ["ADMIN", "SHOP_MANAGER", "SALESPERSON", "ACCOUNTANT"] },
         "active": { "type": "boolean" },
+        "passwordHash": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "passwordUpdatedAtEpochMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

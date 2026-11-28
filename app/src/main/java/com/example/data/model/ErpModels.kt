@@ -1,12 +1,14 @@
 package com.example.data.model
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class UserProfile(
     @DocumentId val id: String = "",
@@ -22,6 +24,7 @@ data class UserProfile(
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class CustomPaymentMethod(
     val code: String = "",
@@ -42,22 +45,25 @@ object ShopMasterDefaults {
         "Pcs", "Bag", "Bottle", "Pack", "Box", "Kg", "Litre", "Dozen", "Carton"
     )
     val DEFAULT_LOCATIONS: List<String> = listOf(
-        "Main Store", "Warehouse A", "Showroom Counter"
+        "Main Warehouse"
     )
     val DEFAULT_PAYMENT_METHODS: List<CustomPaymentMethod> = listOf(
         CustomPaymentMethod(code = "CASH", label = "Cash", accountCode = "1001", systemDefault = true),
         CustomPaymentMethod(code = "BANK", label = "Bank", accountCode = "1002", systemDefault = true),
-        CustomPaymentMethod(code = "MFS", label = "bKash / Nagad (MFS)", accountCode = "1003", systemDefault = true)
+        CustomPaymentMethod(code = "BKASH", label = "Bkash", accountCode = "1003", systemDefault = true),
+        CustomPaymentMethod(code = "NAGAD", label = "Nagad", accountCode = "1004", systemDefault = true),
+        CustomPaymentMethod(code = "ROCKET", label = "Rocket", accountCode = "1005", systemDefault = true)
     )
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Shop(
     @DocumentId val id: String = "",
     val ownerId: String = "",
-    val shopName: String = "My Smart Shop",
-    val address: String = "Dhaka, Bangladesh",
+    val shopName: String = "My Shop",
+    val address: String = "",
     val phone: String = "",
     val currencyCode: String = "BDT",
     val currencySymbol: String = "৳",
@@ -74,7 +80,8 @@ data class Shop(
     val locations: List<String> = emptyList(),
     val paymentMethods: List<CustomPaymentMethod> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 ) {
     fun effectiveUnits(): List<String> =
         unitsOfMeasure.ifEmpty { ShopMasterDefaults.DEFAULT_UNITS }
@@ -88,13 +95,17 @@ data class Shop(
     fun resolvePaymentMethod(code: String): CustomPaymentMethod =
         effectivePaymentMethods().firstOrNull { it.code.equals(code, ignoreCase = true) }
             ?: when (code.uppercase()) {
+                "CASH" -> CustomPaymentMethod("CASH", "Cash", "1001", true)
                 "BANK" -> CustomPaymentMethod("BANK", "Bank", "1002", true)
-                "MFS" -> CustomPaymentMethod("MFS", "bKash / Nagad (MFS)", "1003", true)
+                "BKASH", "MFS" -> CustomPaymentMethod("BKASH", "Bkash", "1003", true)
+                "NAGAD" -> CustomPaymentMethod("NAGAD", "Nagad", "1004", true)
+                "ROCKET" -> CustomPaymentMethod("ROCKET", "Rocket", "1005", true)
                 else -> CustomPaymentMethod(code.ifBlank { "CASH" }, code.ifBlank { "Cash" }, "1001", false)
             }
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class ProductCategory(
     @DocumentId val id: String = "",
@@ -102,10 +113,12 @@ data class ProductCategory(
     val name: String = "",
     val description: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Product(
     @DocumentId val id: String = "",
@@ -117,7 +130,7 @@ data class Product(
     val categoryName: String = "General",
     val brand: String = "",
     val unit: String = "Pcs",
-    val locationName: String = "Main Store",
+    val locationName: String = "Main Warehouse",
     val purchasePricePaisa: Long = 0L,
     val salesPricePaisa: Long = 0L,
     val costPricePaisa: Long = 0L,
@@ -127,7 +140,8 @@ data class Product(
     val status: String = "ACTIVE",
     val locationStocks: Map<String, Long> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 ) {
     fun normalizedLocationStocks(): Map<String, Long> =
         if (locationStocks.isEmpty()) mapOf(locationName.ifBlank { "Main Store" } to currentStock)
@@ -137,6 +151,7 @@ data class Product(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class StockMovement(
     @DocumentId val id: String = "",
@@ -154,10 +169,12 @@ data class StockMovement(
     val referenceId: String = "",
     val note: String = "",
     val dateEpochMs: Long = 0L,
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class Contact(
     @DocumentId val id: String = "",
@@ -171,10 +188,12 @@ data class Contact(
     val creditLimitPaisa: Long = 0L,
     val currentDuePaisa: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class SaleLine(
     val productId: String = "",
@@ -206,6 +225,7 @@ data class SaleLine(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class SaleRecord(
     @DocumentId val id: String = "",
@@ -232,7 +252,8 @@ data class SaleRecord(
     val locationName: String = "Main Store",
     val referenceNumber: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 ) {
     fun saleTypeLabel(): String = if (saleMode.equals("POS", ignoreCase = true)) "Quick POS" else "Sales Order"
     fun effectiveReference(): String = referenceNumber.ifBlank {
@@ -241,6 +262,7 @@ data class SaleRecord(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PurchaseLine(
     val productId: String = "",
@@ -261,6 +283,7 @@ data class PurchaseLine(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PurchaseRecord(
     @DocumentId val id: String = "",
@@ -281,10 +304,12 @@ data class PurchaseRecord(
     val note: String = "",
     val locationName: String = "Main Store",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class PaymentRecord(
     @DocumentId val id: String = "",
@@ -302,10 +327,12 @@ data class PaymentRecord(
     val dateEpochMs: Long = 0L,
     val note: String = "",
     val idempotencyKey: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class ExpenseRecord(
     @DocumentId val id: String = "",
@@ -320,10 +347,24 @@ data class ExpenseRecord(
     val receiptRef: String = "",
     val idempotencyKey: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
-)
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = "",
+    val paidPaisa: Long = 0L
+) {
+    fun effectivePaidPaisa(): Long = when {
+        status == "PAID" -> amountPaisa
+        paidPaisa > 0L -> paidPaisa.coerceAtMost(amountPaisa)
+        else -> 0L
+    }
+
+    fun effectiveDuePaisa(): Long = when (status) {
+        "PAID", "REJECTED" -> 0L
+        else -> maxOf(0L, amountPaisa - effectivePaidPaisa())
+    }
+}
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class LedgerAccount(
     @DocumentId val id: String = "",
@@ -335,10 +376,12 @@ data class LedgerAccount(
     val balancePaisa: Long = 0L,
     val systemAccount: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class JournalLine(
     val accountCode: String = "",
@@ -355,6 +398,7 @@ data class JournalLine(
 }
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class JournalEntry(
     @DocumentId val id: String = "",
@@ -371,10 +415,12 @@ data class JournalEntry(
     val lines: List<JournalLine> = emptyList(),
     val idempotencyKey: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class AuditLog(
     @DocumentId val id: String = "",
@@ -389,10 +435,12 @@ data class AuditLog(
     val changeType: String = "",
     val beforeSnapshot: String = "",
     val afterSnapshot: String = "",
-    val reason: String = ""
+    val reason: String = "",
+    val lastUpdatedBy: String = ""
 )
 
 @Keep
+@Immutable
 @IgnoreExtraProperties
 data class StaffMember(
     @DocumentId val id: String = "",
@@ -403,5 +451,9 @@ data class StaffMember(
     val role: String = "SALESPERSON",
     val active: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    val passwordHash: String = "",
+    val passwordSalt: String = "",
+    val passwordUpdatedAtEpochMs: Long = 0L,
+    val lastUpdatedBy: String = ""
 )

@@ -10,13 +10,17 @@ import com.example.domain.AppLanguage
 import com.example.domain.ChartOfAccountsDefaults
 import com.example.domain.ExpenseStatus
 import com.example.domain.MoneyUtils
+import com.example.domain.PasswordHasher
 import com.example.domain.PaymentMethod
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
 import com.example.domain.UserRole
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -65,6 +69,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                             "openingBalancePaisa" to maxOf(0L, openingBalancePaisa),
                             "creditLimitPaisa" to maxOf(0L, creditLimitPaisa),
                             "currentDuePaisa" to maxOf(0L, openingBalancePaisa),
+                            "lastUpdatedBy" to base.currentActorName(),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -106,6 +111,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "email" to email.trim().take(120),
                         "address" to address.trim().take(250),
                         "creditLimitPaisa" to maxOf(0L, creditLimitPaisa),
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -173,6 +179,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                             "paidPaisa" to (oldPaid + amountPaisa),
                             "duePaisa" to (oldDue - amountPaisa),
                             "paymentMethod" to newMethod,
+                            "lastUpdatedBy" to base.currentActorName(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -181,7 +188,11 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     val oldDue = custSnap.getLong("currentDuePaisa") ?: 0L
                     tx.update(
                         custRef,
-                        mapOf("currentDuePaisa" to maxOf(0L, oldDue - amountPaisa), "updatedAt" to FieldValue.serverTimestamp())
+                        mapOf(
+                            "currentDuePaisa" to maxOf(0L, oldDue - amountPaisa),
+                            "lastUpdatedBy" to base.currentActorName(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
                 }
 
@@ -202,6 +213,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "dateEpochMs" to now,
                         "note" to note.trim().take(250),
                         "idempotencyKey" to idempotencyKey,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -270,6 +282,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         mapOf(
                             "paidPaisa" to (oldPaid + amountPaisa),
                             "duePaisa" to (oldDue - amountPaisa),
+                            "lastUpdatedBy" to base.currentActorName(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -278,7 +291,11 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     val oldDue = vendSnap.getLong("currentDuePaisa") ?: 0L
                     tx.update(
                         vendRef,
-                        mapOf("currentDuePaisa" to maxOf(0L, oldDue - amountPaisa), "updatedAt" to FieldValue.serverTimestamp())
+                        mapOf(
+                            "currentDuePaisa" to maxOf(0L, oldDue - amountPaisa),
+                            "lastUpdatedBy" to base.currentActorName(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
                 }
 
@@ -299,6 +316,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "dateEpochMs" to now,
                         "note" to note.trim().take(250),
                         "idempotencyKey" to idempotencyKey,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -366,6 +384,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "dateEpochMs" to now,
                         "note" to note.trim().take(250),
                         "idempotencyKey" to id,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -400,9 +419,10 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
         category: String,
         description: String,
         amountPaisa: Long,
-        paymentMethod: String, // "CASH", "BANK", "MFS", "UNPAID"
+        paymentMethod: String, // "CASH", "BANK", "MFS", custom code, or "UNPAID"
         receiptRef: String,
-        payImmediatelyIfAllowed: Boolean
+        payImmediatelyIfAllowed: Boolean,
+        initialPaidPaisa: Long? = null
     ): Result<Unit> {
         val path = "shops/${shop.id}/expenses"
         return try {
@@ -418,20 +438,36 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             val canAutoPost = payImmediatelyIfAllowed &&
                 (!shop.requireExpenseApproval || PermissionGuard.hasPermission(role, Permission.APPROVE_EXPENSE, shop.rolePermissions))
 
+            val targetPaidPaisa = when {
+                !canAutoPost -> 0L
+                paymentMethod.equals("UNPAID", ignoreCase = true) -> 0L
+                else -> (initialPaidPaisa ?: amountPaisa).coerceIn(0L, amountPaisa)
+            }
+
             val initialStatus = when {
-                canAutoPost && paymentMethod == "UNPAID" -> ExpenseStatus.UNPAID.name
-                canAutoPost -> ExpenseStatus.PAID.name
-                else -> ExpenseStatus.SUBMITTED.name
+                !canAutoPost -> ExpenseStatus.SUBMITTED.name
+                targetPaidPaisa <= 0L -> ExpenseStatus.UNPAID.name
+                targetPaidPaisa >= amountPaisa -> ExpenseStatus.PAID.name
+                else -> ExpenseStatus.PARTIAL_PAID.name
+            }
+
+            val storedMethod = when {
+                canAutoPost && targetPaidPaisa <= 0L -> "UNPAID"
+                paymentMethod.isBlank() -> "CASH"
+                else -> paymentMethod.take(40)
             }
 
             base.db.runTransaction { tx ->
-                val creditCode = if (paymentMethod == "UNPAID") {
-                    ChartOfAccountsDefaults.AP
-                } else {
-                    shop.resolvePaymentMethod(paymentMethod).accountCode
+                val resolvedPay = if (targetPaidPaisa > 0L) shop.resolvePaymentMethod(storedMethod) else null
+                val neededAccounts = buildSet {
+                    if (canAutoPost) {
+                        add(ChartOfAccountsDefaults.OPERATING_EXPENSE)
+                        if (targetPaidPaisa > 0L && resolvedPay != null) add(resolvedPay.accountCode)
+                        if (targetPaidPaisa < amountPaisa) add(ChartOfAccountsDefaults.AP)
+                    }
                 }
                 val accts = if (canAutoPost) {
-                    base.readAccountsInTx(tx, uid, shop.id, setOf(ChartOfAccountsDefaults.OPERATING_EXPENSE, creditCode))
+                    base.readAccountsInTx(tx, uid, shop.id, neededAccounts)
                 } else emptyMap()
 
                 tx.set(
@@ -442,21 +478,24 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "category" to category.take(60),
                         "description" to description.trim().take(300),
                         "amountPaisa" to amountPaisa,
-                        "paymentMethod" to paymentMethod,
+                        "paidPaisa" to targetPaidPaisa,
+                        "paymentMethod" to storedMethod,
                         "status" to initialStatus,
                         "dateEpochMs" to now,
                         "receiptRef" to receiptRef.trim().take(200),
                         "idempotencyKey" to expId,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
 
                 if (canAutoPost) {
-                    val je = AccountingEngine.buildExpenseJournal(
-                        amountPaisa = amountPaisa,
-                        paymentAccountCode = creditCode,
-                        paid = paymentMethod != "UNPAID"
+                    val je = AccountingEngine.buildPartialExpenseJournal(
+                        totalAmountPaisa = amountPaisa,
+                        paidPaisa = targetPaidPaisa,
+                        paymentAccountCode = resolvedPay?.accountCode,
+                        paymentAccountLabel = resolvedPay?.label
                     )
                     base.writeJournalAndUpdateAccountsInTx(
                         tx, uid, shop.id, accts, je,
@@ -469,7 +508,10 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         idempotencyKey = "je_$expId"
                     )
                 }
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "CREATE_EXPENSE", "EXPENSES", expId, "$expNo $category (${MoneyUtils.formatBdt(amountPaisa)}) [$initialStatus]")
+                base.writeAuditLogInTx(
+                    tx, uid, shop.id, role, "CREATE_EXPENSE", "EXPENSES", expId,
+                    "$expNo $category (${MoneyUtils.formatBdt(amountPaisa)}, Paid ${MoneyUtils.formatBdt(targetPaidPaisa)}) [$initialStatus]"
+                )
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -485,7 +527,8 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
         role: UserRole,
         expenseId: String,
         action: String, // "APPROVE", "PAY", "REJECT"
-        payMethodCode: String = "CASH"
+        payMethodCode: String = "CASH",
+        payAmountPaisa: Long? = null
     ): Result<Unit> {
         val path = "shops/${shop.id}/expenses/$expenseId"
         return try {
@@ -505,55 +548,107 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                 val expNo = snap.getString("expenseNumber") ?: expenseId
                 val category = snap.getString("category") ?: "Expense"
                 val amount = snap.getLong("amountPaisa") ?: 0L
+                val oldPaid = (snap.getLong("paidPaisa") ?: 0L).coerceIn(0L, amount)
+                val oldMethod = snap.getString("paymentMethod") ?: ""
 
                 when (action) {
                     "APPROVE" -> {
                         require(status == ExpenseStatus.SUBMITTED.name || status == ExpenseStatus.DRAFT.name) {
                             "Only submitted expenses can be approved."
                         }
-                        tx.update(expRef, mapOf("status" to ExpenseStatus.APPROVED.name, "updatedAt" to FieldValue.serverTimestamp()))
-                    }
-                    "REJECT" -> {
-                        require(status != ExpenseStatus.PAID.name) { "Paid expenses cannot be rejected." }
-                        tx.update(expRef, mapOf("status" to ExpenseStatus.REJECTED.name, "updatedAt" to FieldValue.serverTimestamp()))
-                    }
-                    "PAY" -> {
-                        require(status == ExpenseStatus.APPROVED.name || status == ExpenseStatus.UNPAID.name) {
-                            "Approve expense before posting payment."
-                        }
-                        val debitCode = if (status == ExpenseStatus.UNPAID.name) {
-                            ChartOfAccountsDefaults.AP
-                        } else {
-                            ChartOfAccountsDefaults.OPERATING_EXPENSE
-                        }
-                        val accts = base.readAccountsInTx(tx, uid, shop.id, setOf(debitCode, resolved.accountCode))
-                        val je = AccountingEngine.validateBalanced(
-                            listOf(
-                                AccountingEngine.DraftJournalLine(debitCode, AccountingEngine.accountNameForCode(debitCode), debitPaisa = amount),
-                                AccountingEngine.DraftJournalLine(resolved.accountCode, resolved.label, creditPaisa = amount)
+                        tx.update(
+                            expRef,
+                            mapOf(
+                                "status" to ExpenseStatus.APPROVED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
+                        base.writeAuditLogInTx(tx, uid, shop.id, role, "EXPENSE_APPROVE", "EXPENSES", expenseId, "Approved $expNo")
+                    }
+                    "REJECT" -> {
+                        require(status != ExpenseStatus.PAID.name && status != ExpenseStatus.PARTIAL_PAID.name) {
+                            "Paid or partially paid expenses cannot be rejected."
+                        }
+                        tx.update(
+                            expRef,
+                            mapOf(
+                                "status" to ExpenseStatus.REJECTED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        base.writeAuditLogInTx(tx, uid, shop.id, role, "EXPENSE_REJECT", "EXPENSES", expenseId, "Rejected $expNo")
+                    }
+                    "PAY" -> {
+                        require(
+                            status == ExpenseStatus.APPROVED.name ||
+                                status == ExpenseStatus.UNPAID.name ||
+                                status == ExpenseStatus.PARTIAL_PAID.name
+                        ) {
+                            "Approve expense before posting payment."
+                        }
+                        val remainingDue = maxOf(0L, amount - oldPaid)
+                        require(remainingDue > 0L) { "Expense is already fully paid." }
+                        val actualPay = (payAmountPaisa ?: remainingDue).coerceAtMost(remainingDue)
+                        require(actualPay > 0L) { "Payment amount must be greater than 0." }
+
+                        val newPaid = oldPaid + actualPay
+                        val newDue = maxOf(0L, amount - newPaid)
+                        val newStatus = if (newDue == 0L) ExpenseStatus.PAID.name else ExpenseStatus.PARTIAL_PAID.name
+                        val newMethod = when {
+                            oldPaid == 0L || oldMethod.isBlank() || oldMethod.equals("UNPAID", ignoreCase = true) -> resolved.code.take(40)
+                            oldMethod.equals(resolved.code, ignoreCase = true) -> oldMethod
+                            else -> "SPLIT"
+                        }
+
+                        val je = if (status == ExpenseStatus.APPROVED.name) {
+                            AccountingEngine.buildPartialExpenseJournal(
+                                totalAmountPaisa = amount,
+                                paidPaisa = actualPay,
+                                paymentAccountCode = resolved.accountCode,
+                                paymentAccountLabel = resolved.label
+                            )
+                        } else {
+                            AccountingEngine.validateBalanced(
+                                listOf(
+                                    AccountingEngine.DraftJournalLine(ChartOfAccountsDefaults.AP, AccountingEngine.accountNameForCode(ChartOfAccountsDefaults.AP), debitPaisa = actualPay),
+                                    AccountingEngine.DraftJournalLine(resolved.accountCode, resolved.label, creditPaisa = actualPay)
+                                )
+                            )
+                        }
+                        val acctCodes = je.lines.map { it.accountCode }.toSet()
+                        val accts = base.readAccountsInTx(tx, uid, shop.id, acctCodes)
+                        val paySuffix = UUID.randomUUID().toString().replace("-", "").take(8)
+                        val jeDocId = "je_pay_${expenseId.take(24)}_$paySuffix"
+                        val payTag = if (newDue > 0L) "Partial payment" else "Paid"
+
                         base.writeJournalAndUpdateAccountsInTx(
                             tx, uid, shop.id, accts, je,
-                            entryDocId = "je_pay_$expenseId",
+                            entryDocId = jeDocId,
                             entryNumber = "JE-${(now % 100000L).toString().padStart(5, '0')}",
                             referenceType = "EXPENSE_PAYMENT",
                             referenceId = expenseId,
-                            description = "Paid Expense $expNo ($category) via ${resolved.label}",
+                            description = "$payTag ${MoneyUtils.formatBdt(actualPay)} on $expNo ($category) via ${resolved.label}",
                             dateEpochMs = now,
-                            idempotencyKey = "je_pay_$expenseId"
+                            idempotencyKey = jeDocId
                         )
                         tx.update(
                             expRef,
                             mapOf(
-                                "status" to ExpenseStatus.PAID.name,
-                                "paymentMethod" to resolved.code.take(40),
+                                "status" to newStatus,
+                                "paidPaisa" to newPaid,
+                                "paymentMethod" to newMethod,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
+                        base.writeAuditLogInTx(
+                            tx, uid, shop.id, role, "EXPENSE_PAY", "EXPENSES", expenseId,
+                            "$payTag ${MoneyUtils.formatBdt(actualPay)} on $expNo via ${resolved.label} [$newStatus]"
+                        )
                     }
                 }
-                base.writeAuditLogInTx(tx, uid, shop.id, role, "EXPENSE_$action", "EXPENSES", expenseId, "$action on $expNo")
             }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -658,6 +753,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     mapOf(
                         "status" to "REVERSED",
                         "reversedByEntryId" to revId,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -731,6 +827,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     "requireExpenseApproval" to requireExpenseApproval,
                     "financialYear" to financialYear.trim().ifBlank { "2026-2027" }.take(20),
                     "fiscalLockEpochMs" to maxOf(0L, fiscalLockEpochMs),
+                    "lastUpdatedBy" to base.currentActorName(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -779,6 +876,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     "unitsOfMeasure" to ShopMasterDefaults.DEFAULT_UNITS,
                     "locations" to ShopMasterDefaults.DEFAULT_LOCATIONS,
                     "paymentMethods" to ShopMasterDefaults.DEFAULT_PAYMENT_METHODS.map { it.toMap() },
+                    "lastUpdatedBy" to base.currentActorName(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -794,11 +892,30 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "subType" to spec.subType,
                         "balancePaisa" to 0L,
                         "systemAccount" to true,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
+            val currentUser = base.auth.currentUser
+            val ownerDisplayName = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Shop Owner"
+            val ownerEmail = currentUser?.email.orEmpty()
+            val ownerPhone = currentUser?.phoneNumber?.trim()?.take(30).orEmpty()
+            batch.set(
+                base.shopSubCol(uid, newShopId, "staff").document("staff_owner"),
+                mapOf(
+                    "shopId" to newShopId,
+                    "name" to ownerDisplayName.take(100),
+                    "email" to ownerEmail,
+                    "phone" to ownerPhone,
+                    "role" to UserRole.ADMIN.name,
+                    "active" to true,
+                    "lastUpdatedBy" to base.currentActorName(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             batch.update(
                 base.userDoc(uid),
                 mapOf("activeShopId" to newShopId, "updatedAt" to FieldValue.serverTimestamp())
@@ -813,6 +930,68 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
         }
     }
 
+    suspend fun deleteShop(
+        shopId: String,
+        role: UserRole,
+        rolePermissions: Map<String, List<String>> = emptyMap()
+    ): Result<Unit> {
+        val path = "shops/$shopId"
+        return try {
+            PermissionGuard.requirePermission(role, Permission.MANAGE_SETTINGS, rolePermissions)
+            val uid = base.requireUserId()
+            val shopsSnap = base.shopsCol(uid).get().await()
+            if (shopsSnap.documents.size <= 1) {
+                return Result.failure(
+                    IllegalStateException("Minimum 1 shop is required. Create another shop before deleting this one.")
+                )
+            }
+            val targetDoc = shopsSnap.documents.firstOrNull { it.id == shopId }
+                ?: return Result.failure(IllegalArgumentException("Shop not found."))
+            val fallbackShopId = shopsSnap.documents.firstOrNull { it.id != shopId }?.id
+                ?: return Result.failure(IllegalStateException("Minimum 1 shop is required."))
+
+            // Switch active shop pointer first if deleting the currently active shop
+            val userSnap = base.userDoc(uid).get().await()
+            if (userSnap.getString("activeShopId") == shopId) {
+                base.userDoc(uid).update(
+                    mapOf(
+                        "activeShopId" to fallbackShopId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // Delete all subcollection documents + shop root document in safe batches
+            val subCollections = listOf(
+                "categories", "products", "stock_movements", "contacts",
+                "sales", "purchases", "payments", "expenses",
+                "accounts", "journal_entries", "audit_logs", "staff"
+            )
+            val refsToDelete = mutableListOf<DocumentReference>()
+            for (sub in subCollections) {
+                val docs = base.shopSubCol(uid, shopId, sub).get().await()
+                for (doc in docs.documents) {
+                    refsToDelete.add(doc.reference)
+                }
+            }
+            refsToDelete.add(targetDoc.reference)
+
+            for (chunk in refsToDelete.chunked(400)) {
+                val batch = base.db.batch()
+                for (ref in chunk) {
+                    batch.delete(ref)
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addStaffMember(
         shopId: String,
         actorRole: UserRole,
@@ -820,28 +999,43 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
         email: String,
         phone: String,
         staffRole: UserRole,
-        rolePermissions: Map<String, List<String>> = emptyMap()
+        rolePermissions: Map<String, List<String>> = emptyMap(),
+        initialPassword: String = ""
     ): Result<Unit> {
         val path = "shops/$shopId/staff"
         return try {
             PermissionGuard.requirePermission(actorRole, Permission.MANAGE_USERS, rolePermissions)
             require(name.trim().length in 1..100) { "Staff name required." }
+            val passwordFields = if (initialPassword.isNotEmpty()) {
+                val err = PasswordHasher.validatePassword(initialPassword)
+                require(err == null) { err ?: "Invalid password." }
+                val (hash, salt) = withContext(Dispatchers.Default) {
+                    PasswordHasher.hashPassword(initialPassword)
+                }
+                mapOf(
+                    "passwordHash" to hash,
+                    "passwordSalt" to salt,
+                    "passwordUpdatedAtEpochMs" to System.currentTimeMillis()
+                )
+            } else {
+                emptyMap()
+            }
             val uid = base.requireUserId()
             val id = "staff_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            val docPayload = buildMap<String, Any> {
+                put("shopId", shopId)
+                put("name", name.trim())
+                put("email", email.trim().take(120))
+                put("phone", phone.trim().take(30))
+                put("role", staffRole.name)
+                put("active", true)
+                putAll(passwordFields)
+                put("lastUpdatedBy", base.currentActorName())
+                put("createdAt", FieldValue.serverTimestamp())
+                put("updatedAt", FieldValue.serverTimestamp())
+            }
             base.db.runTransaction { tx ->
-                tx.set(
-                    base.shopSubCol(uid, shopId, "staff").document(id),
-                    mapOf(
-                        "shopId" to shopId,
-                        "name" to name.trim(),
-                        "email" to email.trim().take(120),
-                        "phone" to phone.trim().take(30),
-                        "role" to staffRole.name,
-                        "active" to true,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                tx.set(base.shopSubCol(uid, shopId, "staff").document(id), docPayload)
                 base.writeAuditLogInTx(tx, uid, shopId, actorRole, "ADD_STAFF", "USERS", id, "Added ${name.trim()} as ${staffRole.label}")
             }.await()
             Result.success(Unit)
@@ -849,6 +1043,51 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun changeStaffPassword(
+        shopId: String,
+        actorRole: UserRole,
+        staffId: String,
+        staffName: String,
+        newPassword: String,
+        rolePermissions: Map<String, List<String>> = emptyMap()
+    ): Result<Unit> {
+        val path = "shops/$shopId/staff/$staffId"
+        return try {
+            PermissionGuard.requirePermission(actorRole, Permission.MANAGE_USERS, rolePermissions)
+            val validationError = PasswordHasher.validatePassword(newPassword)
+            if (validationError != null) {
+                return Result.failure(IllegalArgumentException(validationError))
+            }
+            val (hash, salt) = withContext(Dispatchers.Default) {
+                PasswordHasher.hashPassword(newPassword)
+            }
+            val nowMs = System.currentTimeMillis()
+            val uid = base.requireUserId()
+            base.db.runTransaction { tx ->
+                tx.update(
+                    base.shopSubCol(uid, shopId, "staff").document(staffId),
+                    mapOf(
+                        "passwordHash" to hash,
+                        "passwordSalt" to salt,
+                        "passwordUpdatedAtEpochMs" to nowMs,
+                        "lastUpdatedBy" to base.currentActorName(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                base.writeAuditLogInTx(
+                    tx, uid, shopId, actorRole, "CHANGE_PASSWORD", "USERS", staffId,
+                    "Updated password for ${staffName.trim()}"
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -895,6 +1134,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "phone" to phone.trim().take(30),
                         "role" to staffRole.name,
                         "active" to active,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -979,6 +1219,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     base.shopDoc(uid, shop.id),
                     mapOf(
                         "rolePermissions" to merged,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1007,6 +1248,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     base.shopDoc(uid, shop.id),
                     mapOf(
                         "rolePermissions" to defaults,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1055,6 +1297,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "subType" to safeSubType,
                         "balancePaisa" to 0L,
                         "systemAccount" to false,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1089,7 +1332,14 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                 require(snap.exists()) { "Account not found." }
                 val code = snap.getString("code") ?: accountId
                 val oldName = snap.getString("name") ?: code
-                tx.update(acctRef, mapOf("name" to cleanName, "updatedAt" to FieldValue.serverTimestamp()))
+                tx.update(
+                    acctRef,
+                    mapOf(
+                        "name" to cleanName,
+                        "lastUpdatedBy" to base.currentActorName(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
                 val suffix = if (reason.isNotBlank()) " — Reason: ${reason.trim()}" else ""
                 base.writeAuditLogInTx(tx, uid, shop.id, role, "RENAME_ACCOUNT", "ACCOUNTING", accountId, "Renamed $code: $oldName -> $cleanName$suffix")
             }.await()
@@ -1128,6 +1378,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                         "description" to cleanDesc,
                         "receiptRef" to receiptRef.trim(),
                         "paymentMethod" to paymentMethod.trim(),
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1231,6 +1482,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                     base.shopDoc(uid, shop.id),
                     mapOf(
                         "paymentMethods" to updated.map { it.toMap() },
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1255,15 +1507,36 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             PermissionGuard.requirePermission(role, Permission.MANAGE_SETTINGS, shop.rolePermissions)
             val current = shop.effectivePaymentMethods()
             require(current.size > 1) { "At least one payment method must remain." }
+            val target = current.firstOrNull { it.code.equals(code, ignoreCase = true) }
+                ?: error("Payment method not found.")
             val updated = current.filterNot { it.code.equals(code, ignoreCase = true) }
-            require(updated.size < current.size) { "Payment method not found." }
             val uid = base.requireUserId()
+
+            val salesSnap = base.shopDoc(uid, shop.id).collection("sales").get().await()
+            val usedInSales = salesSnap.documents.any { doc ->
+                val pm = doc.getString("paymentMethod").orEmpty()
+                pm.equals(target.code, ignoreCase = true) || pm.equals(target.label, ignoreCase = true)
+            }
+            val paymentsSnap = base.shopDoc(uid, shop.id).collection("payments").get().await()
+            val usedInPayments = paymentsSnap.documents.any { doc ->
+                val pm = doc.getString("method").orEmpty()
+                pm.equals(target.code, ignoreCase = true) || pm.equals(target.label, ignoreCase = true)
+            }
+            val expensesSnap = base.shopDoc(uid, shop.id).collection("expenses").get().await()
+            val usedInExpenses = expensesSnap.documents.any { doc ->
+                val pm = doc.getString("paymentMethod").orEmpty()
+                pm.equals(target.code, ignoreCase = true) || pm.equals(target.label, ignoreCase = true)
+            }
+            require(!usedInSales && !usedInPayments && !usedInExpenses) {
+                "Cannot delete '${target.label}' because it is already used in existing transactions."
+            }
 
             base.db.runTransaction { tx ->
                 tx.update(
                     base.shopDoc(uid, shop.id),
                     mapOf(
                         "paymentMethods" to updated.map { it.toMap() },
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1297,7 +1570,11 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             base.db.runTransaction { tx ->
                 tx.update(
                     base.shopDoc(uid, shop.id),
-                    mapOf("unitsOfMeasure" to updated, "updatedAt" to FieldValue.serverTimestamp())
+                    mapOf(
+                        "unitsOfMeasure" to updated,
+                        "lastUpdatedBy" to base.currentActorName(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
                 base.writeAuditLogInTx(tx, uid, shop.id, role, "ADD_UOM", "INVENTORY", clean, "Added unit of measure '$clean'")
             }.await()
@@ -1323,10 +1600,22 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             val updated = current.filterNot { it.equals(unitName, ignoreCase = true) }
             val uid = base.requireUserId()
 
+            val productsSnap = base.shopDoc(uid, shop.id).collection("products").get().await()
+            val usedInProducts = productsSnap.documents.any { doc ->
+                doc.getString("unit").orEmpty().equals(unitName, ignoreCase = true)
+            }
+            require(!usedInProducts) {
+                "Cannot delete unit '$unitName' because it is used by existing products or transactions."
+            }
+
             base.db.runTransaction { tx ->
                 tx.update(
                     base.shopDoc(uid, shop.id),
-                    mapOf("unitsOfMeasure" to updated, "updatedAt" to FieldValue.serverTimestamp())
+                    mapOf(
+                        "unitsOfMeasure" to updated,
+                        "lastUpdatedBy" to base.currentActorName(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
                 base.writeAuditLogInTx(tx, uid, shop.id, role, "REMOVE_UOM", "INVENTORY", unitName, "Removed unit of measure '$unitName'")
             }.await()
@@ -1358,7 +1647,11 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             base.db.runTransaction { tx ->
                 tx.update(
                     base.shopDoc(uid, shop.id),
-                    mapOf("locations" to updated, "updatedAt" to FieldValue.serverTimestamp())
+                    mapOf(
+                        "locations" to updated,
+                        "lastUpdatedBy" to base.currentActorName(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
                 base.writeAuditLogInTx(tx, uid, shop.id, role, "ADD_LOCATION", "INVENTORY", clean, "Added inventory location '$clean'")
             }.await()
@@ -1384,10 +1677,40 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
             val updated = current.filterNot { it.equals(locationName, ignoreCase = true) }
             val uid = base.requireUserId()
 
+            val salesSnap = base.shopDoc(uid, shop.id).collection("sales").get().await()
+            val usedInSales = salesSnap.documents.any { doc ->
+                doc.getString("locationName").orEmpty().equals(locationName, ignoreCase = true)
+            }
+            val purchasesSnap = base.shopDoc(uid, shop.id).collection("purchases").get().await()
+            val usedInPurchases = purchasesSnap.documents.any { doc ->
+                doc.getString("locationName").orEmpty().equals(locationName, ignoreCase = true)
+            }
+            val movementsSnap = base.shopDoc(uid, shop.id).collection("stock_movements").get().await()
+            val usedInMovements = movementsSnap.documents.any { doc ->
+                doc.getString("locationFrom").orEmpty().equals(locationName, ignoreCase = true) ||
+                    doc.getString("locationTo").orEmpty().equals(locationName, ignoreCase = true)
+            }
+            val productsSnap = base.shopDoc(uid, shop.id).collection("products").get().await()
+            val usedInProducts = productsSnap.documents.any { doc ->
+                val defaultLoc = doc.getString("locationName").orEmpty()
+                val stocksMap = doc.get("locationStocks") as? Map<*, *>
+                val stockAtLoc = stocksMap?.entries
+                    ?.firstOrNull { it.key?.toString().equals(locationName, ignoreCase = true) }
+                    ?.let { (it.value as? Number)?.toLong() ?: 0L } ?: 0L
+                defaultLoc.equals(locationName, ignoreCase = true) || stockAtLoc > 0L
+            }
+            require(!usedInSales && !usedInPurchases && !usedInMovements && !usedInProducts) {
+                "Cannot delete location '$locationName' because it is used in existing transactions or inventory."
+            }
+
             base.db.runTransaction { tx ->
                 tx.update(
                     base.shopDoc(uid, shop.id),
-                    mapOf("locations" to updated, "updatedAt" to FieldValue.serverTimestamp())
+                    mapOf(
+                        "locations" to updated,
+                        "lastUpdatedBy" to base.currentActorName(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
                 base.writeAuditLogInTx(tx, uid, shop.id, role, "REMOVE_LOCATION", "INVENTORY", locationName, "Removed location '$locationName'")
             }.await()
@@ -1567,6 +1890,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                                 mapOf(
                                     "paidPaisa" to newPaid,
                                     "duePaisa" to newDue,
+                                    "lastUpdatedBy" to base.currentActorName(),
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             )
@@ -1579,6 +1903,7 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                             contactSnap.reference,
                             mapOf(
                                 "currentDuePaisa" to (oldDue + amountPaisa),
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -1604,10 +1929,14 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
 
     // --- PERMANENT CLIENT ACCOUNT DELETION ---
 
-    suspend fun deleteUserAccountPermanently(shop: Shop, role: UserRole): Result<Unit> {
+    suspend fun deleteUserAccountPermanently(
+        shop: Shop,
+        role: UserRole,
+        reauthenticateIfNeeded: (suspend () -> Result<Unit>)? = null
+    ): Result<Unit> {
         return try {
             PermissionGuard.requirePermission(role, Permission.DELETE_CLIENT_ACCOUNT, shop.rolePermissions)
-            base.deleteAccountPermanently()
+            base.deleteAccountPermanently(reauthenticateIfNeeded)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

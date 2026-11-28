@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
@@ -47,7 +49,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,8 +91,10 @@ import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
 import com.example.domain.PurchaseStatus
+import com.example.ui.components.CompactSearchBar
 import com.example.ui.components.DeletionTargetPreview
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.OrderProductOption
 import com.example.ui.components.PartialFulfillmentDialog
 import com.example.ui.components.PartialFulfillmentItem
@@ -101,6 +105,8 @@ import com.example.ui.components.QuickAddContactDialog
 import com.example.ui.components.SelectProductForOrderDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TransactionAuditHistoryDialog
+import com.example.ui.components.collectUpdatedByOptions
+import com.example.ui.components.matchesUpdatedBy
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
@@ -130,8 +136,17 @@ fun PurchaseScreen(
         PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_PURCHASES, state.activeShop.rolePermissions)
     }
 
+    val monthOptions = remember(state.purchases) {
+        InventoryReportEngine.collectMonthOptions(state.purchases.map { it.dateEpochMs })
+    }
+    val latestMonthKey = remember(monthOptions) {
+        monthOptions.firstOrNull { it.first != "ALL" }?.first
+            ?: InventoryReportEngine.monthKeyOf(System.currentTimeMillis())
+    }
+
     var statusFilter by remember { mutableStateOf("ALL") }
-    var monthFilter by remember { mutableStateOf("ALL") }
+    var monthFilter by remember(state.activeShop.id) { mutableStateOf(latestMonthKey) }
+    var updatedByFilter by remember(state.activeShop.id) { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
     var showCreatePo by remember { mutableStateOf(false) }
     var previewPurchase by remember { mutableStateOf<PurchaseRecord?>(null) }
@@ -147,10 +162,6 @@ fun PurchaseScreen(
         selectionMode = false
         selectedPurchaseIds = emptySet()
     }
-
-    val monthOptions = remember(state.purchases) {
-        InventoryReportEngine.collectMonthOptions(state.purchases.map { it.dateEpochMs })
-    }
     val statusOptions = listOf(
         "ALL" to "All Orders",
         "UNPAID" to "Unpaid Bills",
@@ -161,10 +172,17 @@ fun PurchaseScreen(
         "BILLED" to "Billed",
         "RETURNED" to "Returned"
     )
+    val updatedByOptions = remember(state.purchases, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.purchases.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
     val selectedStatusLabel = statusOptions.firstOrNull { it.first == statusFilter }?.second ?: "All Orders"
-    val hasActiveFilters = statusFilter != "ALL" || monthFilter != "ALL" || searchQuery.isNotBlank()
+    val hasActiveFilters = statusFilter != "ALL" || monthFilter != "ALL" || updatedByFilter != "ALL" || searchQuery.isNotBlank()
 
-    val filtered = remember(state.purchases, statusFilter, monthFilter, searchQuery) {
+    val filtered = remember(state.purchases, statusFilter, monthFilter, updatedByFilter, searchQuery) {
         state.purchases.filter { p ->
             val matchStatus = when (statusFilter) {
                 "ALL" -> true
@@ -172,12 +190,14 @@ fun PurchaseScreen(
                 else -> p.status == statusFilter
             }
             val matchMonth = InventoryReportEngine.matchesMonth(p.dateEpochMs, monthFilter)
+            val matchUpdatedBy = matchesUpdatedBy(p.lastUpdatedBy, updatedByFilter)
             val matchSearch = searchQuery.isBlank() ||
                 p.poNumber.contains(searchQuery, ignoreCase = true) ||
                 p.vendorName.contains(searchQuery, ignoreCase = true) ||
                 p.locationName.contains(searchQuery, ignoreCase = true) ||
+                p.lastUpdatedBy.contains(searchQuery, ignoreCase = true) ||
                 p.lines.any { it.productName.contains(searchQuery, ignoreCase = true) }
-            matchStatus && matchMonth && matchSearch
+            matchStatus && matchMonth && matchUpdatedBy && matchSearch
         }
     }
 
@@ -197,16 +217,22 @@ fun PurchaseScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (!selectionMode) {
-                ExtendedFloatingActionButton(
+                SmallFloatingActionButton(
                     onClick = { showCreatePo = true },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = "Create Purchase Order") },
-                    text = { Text("New PO", fontWeight = FontWeight.SemiBold) },
+                    shape = RoundedCornerShape(14.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White,
                     modifier = Modifier.testTag("new_po_fab")
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Create Purchase Order",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -214,13 +240,13 @@ fun PurchaseScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // 1. Compact Executive Today's Purchase Summary Banner
             item(key = "purchase_banner") {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(16.dp),
                     shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -228,9 +254,9 @@ fun PurchaseScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -244,7 +270,7 @@ fun PurchaseScreen(
                                     )
                                     Text(
                                         text = MoneyUtils.formatBdt(todayPurchasePaisa, lang),
-                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                        style = MaterialTheme.typography.titleLarge.copy(
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -270,13 +296,13 @@ fun PurchaseScreen(
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.WarningAmber,
                                                 contentDescription = "Filter Unpaid POs",
                                                 tint = if (statusFilter == "UNPAID") Color(0xFF1E293B) else Color(0xFFFDE68A),
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = "$unpaidCount Unpaid",
@@ -295,11 +321,11 @@ fun PurchaseScreen(
                             ) {
                                 Surface(
                                     onClick = { showCreatePo = true },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = Color.White,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(40.dp)
+                                        .height(34.dp)
                                         .testTag("create_po_button")
                                 ) {
                                     Row(
@@ -307,11 +333,11 @@ fun PurchaseScreen(
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Filled.Add, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(5.dp))
+                                        Icon(Icons.Filled.Add, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
                                         Text(
                                             "New PO",
-                                            style = MaterialTheme.typography.labelLarge,
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = RoyalBlue,
                                             maxLines = 1
@@ -320,12 +346,12 @@ fun PurchaseScreen(
                                 }
                                 Surface(
                                     onClick = { statusFilter = if (statusFilter == "UNPAID") "ALL" else "UNPAID" },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = Color.White.copy(alpha = 0.16f),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(40.dp)
+                                        .height(34.dp)
                                         .testTag("purchase_payables_button")
                                 ) {
                                     Row(
@@ -335,7 +361,7 @@ fun PurchaseScreen(
                                     ) {
                                         Text(
                                             text = "Payable: ${MoneyUtils.formatBdt(state.kpis.vendorPayablesPaisa, lang, compact = true)}",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color.White,
                                             maxLines = 1,
@@ -349,38 +375,23 @@ fun PurchaseScreen(
                 }
             }
 
-            // 2. Single-line Search Input (PO #, Vendor, Location, Product)
-            item(key = "purchase_search") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Search PO #, vendor, location, item...",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search purchases") },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("purchase_search_input")
-                )
-            }
-
-            // 3. Compact 1-Line Filter Row: Status + Month
-            item(key = "purchase_filters_row") {
+            // 2. Single-Line Search + Status + Month + Updated By Filter Row
+            item(key = "purchase_search_and_filters_row") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    CompactSearchBar(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Search PO #, vendor, item...",
+                        contentDescription = "Search purchases",
+                        testTag = "purchase_search_input",
+                        modifier = Modifier.width(165.dp)
+                    )
                     ReportFilterDropdown(
                         label = "Status",
                         selectedValue = selectedStatusLabel,
@@ -391,11 +402,11 @@ fun PurchaseScreen(
                         onSelect = { statusFilter = it },
                         testTag = "purchase_status_filter",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
                     )
                     ReportFilterDropdown(
                         label = "Month",
-                        selectedValue = if (monthFilter == "ALL") "All Months" else InventoryReportEngine.formatMonthLabel(monthFilter),
+                        selectedValue = if (monthFilter == "ALL") "All" else InventoryReportEngine.formatMonthLabel(monthFilter),
                         icon = Icons.Filled.CalendarMonth,
                         options = monthOptions,
                         selectedKey = monthFilter,
@@ -403,7 +414,19 @@ fun PurchaseScreen(
                         onSelect = { monthFilter = it },
                         testTag = "purchase_month_filter",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
+                    )
+                    ReportFilterDropdown(
+                        label = "Updated By",
+                        selectedValue = if (updatedByFilter == "ALL") "All" else updatedByFilter,
+                        icon = Icons.Filled.Person,
+                        options = updatedByOptions,
+                        selectedKey = updatedByFilter,
+                        isActive = updatedByFilter != "ALL",
+                        onSelect = { updatedByFilter = it },
+                        testTag = "purchase_updated_by_filter",
+                        compact = true,
+                        inline = true
                     )
                 }
             }
@@ -428,7 +451,7 @@ fun PurchaseScreen(
                                 text = "${filtered.size} of ${state.purchases.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -442,6 +465,7 @@ fun PurchaseScreen(
                                     onClick = {
                                         statusFilter = "ALL"
                                         monthFilter = "ALL"
+                                        updatedByFilter = "ALL"
                                         searchQuery = ""
                                     },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -583,7 +607,7 @@ fun PurchaseScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${MoneyUtils.formatDateTime(po.dateEpochMs)} • ${po.locationName.ifBlank { "Main Store" }} • ${po.lines.size} ${if (po.lines.size == 1) "item" else "items"}",
+                                            text = "${MoneyUtils.formatDateTime(po.dateEpochMs)} • ${po.locationName.ifBlank { "Main Warehouse" }} • ${po.lines.size} ${if (po.lines.size == 1) "item" else "items"}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -647,6 +671,7 @@ fun PurchaseScreen(
                                     duePaisa = dueDisplay,
                                     lang = lang
                                 )
+                                LastUpdatedByTag(po.lastUpdatedBy)
 
                                 // Compact Action Row (zero wasted vertical space, always-visible PDF)
                                 if (!selectionMode) {
@@ -744,7 +769,7 @@ fun PurchaseScreen(
                     }
                 }
             }
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(64.dp)) }
         }
     }
 
@@ -822,8 +847,9 @@ fun PurchaseScreen(
                         StatusPill(activePreviewPo.status.replace("_", " "), statusColorFor(activePreviewPo.status))
                     }
                     Text("Vendor: ${activePreviewPo.vendorName}", style = MaterialTheme.typography.bodySmall)
-                    Text("Location: ${activePreviewPo.locationName.ifBlank { "Main Store" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Location: ${activePreviewPo.locationName.ifBlank { "Main Warehouse" }}", style = MaterialTheme.typography.bodySmall)
                     Text("Date: ${MoneyUtils.formatDateTime(activePreviewPo.dateEpochMs)}", style = MaterialTheme.typography.bodySmall)
+                    LastUpdatedByTag(activePreviewPo.lastUpdatedBy)
                     if (activePreviewPo.note.isNotBlank()) {
                         Text("Note: ${activePreviewPo.note}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -980,7 +1006,7 @@ fun PurchaseScreen(
     // Per-Product Partial Receipt Selection Dialog
     val pRec = partialReceivePo
     if (pRec != null) {
-        val loc = pRec.locationName.ifBlank { "Main Store" }
+        val loc = pRec.locationName.ifBlank { "Main Warehouse" }
         val dialogItems = remember(pRec) {
             pRec.lines.mapIndexed { idx, line ->
                 PartialFulfillmentItem(
@@ -1035,7 +1061,7 @@ private fun CreatePurchaseOrderDialog(
         }
     }
 
-    var selectedLocation by remember { mutableStateOf(locations.firstOrNull() ?: "Main Store") }
+    var selectedLocation by remember { mutableStateOf(locations.firstOrNull() ?: "Main Warehouse") }
     var applyVat by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     val lines = remember { mutableStateListOf<ErpTradeRepository.PurchaseLineInput>() }

@@ -143,7 +143,10 @@ enum class DashboardPeriod(val labelEn: String, val labelBn: String) {
 enum class PaymentMethod(val label: String, val accountCode: String) {
     CASH("Cash", ChartOfAccountsDefaults.CASH),
     BANK("Bank", ChartOfAccountsDefaults.BANK),
-    MFS("bKash / Nagad (MFS)", ChartOfAccountsDefaults.MFS),
+    BKASH("Bkash", ChartOfAccountsDefaults.BKASH),
+    NAGAD("Nagad", ChartOfAccountsDefaults.NAGAD),
+    ROCKET("Rocket", ChartOfAccountsDefaults.ROCKET),
+    MFS("Bkash", ChartOfAccountsDefaults.MFS),
     CREDIT("Credit / Due", ChartOfAccountsDefaults.AR),
     SPLIT("Split Payment", ChartOfAccountsDefaults.CASH);
 
@@ -187,6 +190,7 @@ enum class ExpenseStatus(val label: String) {
     DRAFT("Draft"),
     SUBMITTED("Submitted"),
     APPROVED("Approved"),
+    PARTIAL_PAID("Partial Paid"),
     PAID("Paid"),
     UNPAID("Unpaid"),
     REJECTED("Rejected");
@@ -230,7 +234,10 @@ enum class AccountType(val label: String, val debitNormal: Boolean) {
 object ChartOfAccountsDefaults {
     const val CASH = "1001"
     const val BANK = "1002"
-    const val MFS = "1003"
+    const val BKASH = "1003"
+    const val MFS = "1003" // Legacy alias for Bkash / MFS
+    const val NAGAD = "1004"
+    const val ROCKET = "1005"
     const val AR = "1100"
     const val INVENTORY = "1200"
     const val STOCK_INTERIM = "1210"
@@ -253,8 +260,10 @@ object ChartOfAccountsDefaults {
 
     val DEFAULT_ACCOUNTS: List<DefaultAccountSpec> = listOf(
         DefaultAccountSpec(CASH, "Cash in Hand", AccountType.ASSET, "CASH"),
-        DefaultAccountSpec(BANK, "Bank Account (BRAC / City)", AccountType.ASSET, "BANK"),
-        DefaultAccountSpec(MFS, "Mobile Banking (bKash / Nagad)", AccountType.ASSET, "MFS"),
+        DefaultAccountSpec(BANK, "Bank Account", AccountType.ASSET, "BANK"),
+        DefaultAccountSpec(BKASH, "Bkash", AccountType.ASSET, "MFS"),
+        DefaultAccountSpec(NAGAD, "Nagad", AccountType.ASSET, "MFS"),
+        DefaultAccountSpec(ROCKET, "Rocket", AccountType.ASSET, "MFS"),
         DefaultAccountSpec(AR, "Accounts Receivable", AccountType.ASSET, "RECEIVABLE"),
         DefaultAccountSpec(INVENTORY, "Inventory Asset", AccountType.ASSET, "INVENTORY"),
         DefaultAccountSpec(STOCK_INTERIM, "Stock Interim (Received)", AccountType.LIABILITY, "STOCK_INTERIM"),

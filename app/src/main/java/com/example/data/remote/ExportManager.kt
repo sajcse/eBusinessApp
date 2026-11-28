@@ -153,7 +153,7 @@ object ExportManager {
         canvas.drawText("Date: ${MoneyUtils.formatDateTime(sale.dateEpochMs)}", marginRight, y, rightBodyPaint)
         y += 18f
         canvas.drawText("Sale Type: ${sale.saleTypeLabel()} | Ref: ${sale.effectiveReference()}", marginLeft, y, bodyPaint)
-        canvas.drawText("Location: ${sale.locationName.ifBlank { "Main Store" }}", marginRight, y, rightBodyPaint)
+        canvas.drawText("Location: ${sale.locationName.ifBlank { "Main Warehouse" }}", marginRight, y, rightBodyPaint)
         y += 18f
         canvas.drawText("Customer: ${sale.customerName}", marginLeft, y, bodyPaint)
         canvas.drawText("Status: ${sale.status.replace("_", " ")} (${sale.paymentMethod})", marginRight, y, rightBodyPaint)
@@ -306,7 +306,7 @@ object ExportManager {
         canvas.drawText("Date: ${MoneyUtils.formatDateTime(purchase.dateEpochMs)}", marginRight, y, rightBodyPaint)
         y += 18f
         canvas.drawText("Vendor: ${purchase.vendorName.ifBlank { "Vendor" }}", marginLeft, y, bodyPaint)
-        canvas.drawText("Location: ${purchase.locationName.ifBlank { "Main Store" }}", marginRight, y, rightBodyPaint)
+        canvas.drawText("Location: ${purchase.locationName.ifBlank { "Main Warehouse" }}", marginRight, y, rightBodyPaint)
         y += 18f
         canvas.drawText("Status: ${purchase.status.replace("_", " ")}", marginLeft, y, bodyPaint)
         canvas.drawText("Items: ${purchase.lines.size}", marginRight, y, rightBodyPaint)
@@ -483,10 +483,19 @@ object ExportManager {
             y += 22f
         }
 
+        val resolvedMethodLabel = when (expense.paymentMethod.uppercase()) {
+            "UNPAID" -> "Unpaid / Accrued"
+            "SPLIT" -> "Split Payment"
+            "" -> "Cash"
+            else -> shop.resolvePaymentMethod(expense.paymentMethod).label
+        }
+        val paidPaisa = expense.effectivePaidPaisa()
+        val duePaisa = expense.effectiveDuePaisa()
+
         drawRow("Expense Number:", expense.expenseNumber)
         drawRow("Category:", expense.category)
         drawRow("Status:", expense.status.replace("_", " "))
-        drawRow("Payment Method:", expense.paymentMethod.ifBlank { "CASH" })
+        drawRow("Payment Method:", resolvedMethodLabel)
         if (expense.receiptRef.isNotBlank()) {
             drawRow("Receipt Reference:", expense.receiptRef)
         }
@@ -496,6 +505,10 @@ object ExportManager {
         canvas.drawLine(marginLeft, y, marginRight, y, linePaint)
         y += 24f
         drawRow("Total Amount:", MoneyUtils.formatBdt(expense.amountPaisa, language), bold = true)
+        drawRow("Paid Amount:", MoneyUtils.formatBdt(paidPaisa, language))
+        if (duePaisa > 0L) {
+            drawRow("Remaining Due:", MoneyUtils.formatBdt(duePaisa, language), bold = true)
+        }
 
         canvas.drawLine(marginLeft, 804f, marginRight, 804f, linePaint)
         canvas.drawText(
@@ -904,6 +917,17 @@ object ExportManager {
         }
         val totalPaymentsPaisa = relatedPayments.sumOf { it.amountPaisa }
 
+        val youWillGetPaisa = if (isVendor) {
+            if (contact.currentDuePaisa < 0L) -contact.currentDuePaisa else 0L
+        } else {
+            if (contact.currentDuePaisa > 0L) contact.currentDuePaisa else 0L
+        }
+        val theyWillGetPaisa = if (isVendor) {
+            if (contact.currentDuePaisa > 0L) contact.currentDuePaisa else 0L
+        } else {
+            if (contact.currentDuePaisa < 0L) -contact.currentDuePaisa else 0L
+        }
+
         val sections = mutableListOf<Pair<String, List<Pair<String, String>>>>()
         sections += (if (isVendor) "Vendor Profile" else "Customer Profile") to listOf(
             "Name" to contact.name,
@@ -911,8 +935,9 @@ object ExportManager {
             "Email" to contact.email.ifBlank { "—" },
             "Address" to contact.address.ifBlank { "—" },
             "Credit Limit" to MoneyUtils.formatBdt(contact.creditLimitPaisa, language),
-            "Opening Due" to MoneyUtils.formatBdt(contact.openingBalancePaisa, language),
-            "Current Outstanding Due" to MoneyUtils.formatBdt(contact.currentDuePaisa, language)
+            "Opening Balance" to MoneyUtils.formatBdt(contact.openingBalancePaisa, language),
+            "You Will Get (Receivable)" to MoneyUtils.formatBdt(youWillGetPaisa, language),
+            "They Will Get (Payable)" to MoneyUtils.formatBdt(theyWillGetPaisa, language)
         )
         sections += (if (isVendor) "Purchase Summary & Orders (${relatedOrders.size})" else "Sales Summary & Invoices (${relatedOrders.size})") to buildList {
             if (relatedOrders.isEmpty()) {
@@ -1017,15 +1042,19 @@ object ExportManager {
                     callback?.onWriteCancelled()
                     return
                 }
+                val pfd = destination ?: run {
+                    callback?.onWriteFailed("Print output stream unavailable.")
+                    return
+                }
                 try {
                     FileInputStream(pdfFile).use { input ->
-                        FileOutputStream(destination!!.fileDescriptor).use { output ->
+                        FileOutputStream(pfd.fileDescriptor).use { output ->
                             input.copyTo(output)
                         }
                     }
                     callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                 } catch (e: Exception) {
-                    callback?.onWriteFailed(e.message)
+                    callback?.onWriteFailed(e.message ?: "Failed to write PDF.")
                 }
             }
         }
@@ -1043,6 +1072,10 @@ object ExportManager {
         val chooser = Intent.createChooser(intent, chooserTitle).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        try {
+            context.startActivity(chooser)
+        } catch (_: android.content.ActivityNotFoundException) {
+            throw IllegalStateException("No compatible app found on this device to open or share this file.")
+        }
     }
 }

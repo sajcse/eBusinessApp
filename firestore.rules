@@ -35,6 +35,10 @@ service cloud.firestore {
       return role in ['ADMIN', 'SHOP_MANAGER', 'SALESPERSON', 'ACCOUNTANT'];
     }
 
+    function isValidOptionalUpdatedBy(data) {
+      return !('lastUpdatedBy' in data) || (data.lastUpdatedBy is string && data.lastUpdatedBy.size() <= 100);
+    }
+
     // --- Validation Blueprints ---
 
     function isValidUserProfile(data, userId) {
@@ -68,6 +72,7 @@ service cloud.firestore {
         (!('unitsOfMeasure' in data) || (data.unitsOfMeasure is list && data.unitsOfMeasure.size() <= 50)) &&
         (!('locations' in data) || (data.locations is list && data.locations.size() <= 50)) &&
         (!('paymentMethods' in data) || (data.paymentMethods is list && data.paymentMethods.size() <= 30)) &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -76,6 +81,7 @@ service cloud.firestore {
       return data.shopId == shopId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
         data.description is string && data.description.size() <= 200 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -98,6 +104,7 @@ service cloud.firestore {
         data.currentStock is int &&
         data.status in ['ACTIVE', 'INACTIVE'] &&
         (!('locationStocks' in data) || (data.locationStocks is map && data.locationStocks.size() <= 50)) &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -117,6 +124,7 @@ service cloud.firestore {
         data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128 &&
         data.note is string && data.note.size() <= 250 &&
         data.dateEpochMs is int && data.dateEpochMs > 0 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -130,6 +138,7 @@ service cloud.firestore {
         data.openingBalancePaisa is int && data.openingBalancePaisa >= 0 &&
         data.creditLimitPaisa is int && data.creditLimitPaisa >= 0 &&
         data.currentDuePaisa is int && data.currentDuePaisa >= 0 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -157,6 +166,7 @@ service cloud.firestore {
         data.note is string && data.note.size() <= 300 &&
         (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 80)) &&
         (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 60)) &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -178,6 +188,7 @@ service cloud.firestore {
         data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
         data.note is string && data.note.size() <= 300 &&
         (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 80)) &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -197,6 +208,7 @@ service cloud.firestore {
         data.dateEpochMs is int && data.dateEpochMs > 0 &&
         data.note is string && data.note.size() <= 250 &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -206,11 +218,13 @@ service cloud.firestore {
         data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
         data.description is string && data.description.size() <= 300 &&
         data.amountPaisa is int && data.amountPaisa > 0 &&
+        (!('paidPaisa' in data) || (data.paidPaisa is int && data.paidPaisa >= 0 && data.paidPaisa <= data.amountPaisa)) &&
         data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
-        data.status in ['DRAFT', 'SUBMITTED', 'APPROVED', 'PAID', 'UNPAID', 'REJECTED'] &&
+        data.status in ['DRAFT', 'SUBMITTED', 'APPROVED', 'PARTIAL_PAID', 'PAID', 'UNPAID', 'REJECTED'] &&
         data.dateEpochMs is int && data.dateEpochMs > 0 &&
         data.receiptRef is string && data.receiptRef.size() <= 200 &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -223,6 +237,7 @@ service cloud.firestore {
         data.subType is string && data.subType.size() >= 1 && data.subType.size() <= 40 &&
         data.balancePaisa is int &&
         data.systemAccount is bool &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -241,6 +256,7 @@ service cloud.firestore {
         data.totalDebitPaisa == data.totalCreditPaisa &&
         data.lines is list && data.lines.size() >= 2 && data.lines.size() <= 30 && data.lines[0] is map &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 1 && data.idempotencyKey.size() <= 128 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -253,6 +269,7 @@ service cloud.firestore {
         data.module is string && data.module.size() >= 1 && data.module.size() <= 40 &&
         data.entityId is string && data.entityId.size() <= 128 &&
         data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt);
     }
 
@@ -263,6 +280,10 @@ service cloud.firestore {
         data.phone is string && data.phone.size() <= 30 &&
         isValidRole(data.role) &&
         data.active is bool &&
+        (!('passwordHash' in data) || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
+        (!('passwordSalt' in data) || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
+        (!('passwordUpdatedAtEpochMs' in data) || (data.passwordUpdatedAtEpochMs is int && data.passwordUpdatedAtEpochMs >= 0)) &&
+        isValidOptionalUpdatedBy(data) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -288,13 +309,13 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(shopId) &&
           incoming().keys().hasAll(['ownerId', 'shopName', 'address', 'phone', 'currencyCode', 'currencySymbol', 'timezone', 'invoicePrefix', 'defaultVatRateBps', 'allowNegativeStock', 'requireExpenseApproval', 'financialYear', 'fiscalLockEpochMs', 'seeded', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['ownerId', 'shopName', 'address', 'phone', 'currencyCode', 'currencySymbol', 'timezone', 'invoicePrefix', 'defaultVatRateBps', 'allowNegativeStock', 'requireExpenseApproval', 'financialYear', 'fiscalLockEpochMs', 'seeded', 'rolePermissions', 'unitsOfMeasure', 'locations', 'paymentMethods', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'shopName', 'address', 'phone', 'currencyCode', 'currencySymbol', 'timezone', 'invoicePrefix', 'defaultVatRateBps', 'allowNegativeStock', 'requireExpenseApproval', 'financialYear', 'fiscalLockEpochMs', 'seeded', 'rolePermissions', 'unitsOfMeasure', 'locations', 'paymentMethods', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
           isValidShop(incoming(), userId);
         allow update: if isOwner(userId) && isValidId(shopId) &&
           isValidShop(incoming(), userId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['shopName', 'address', 'phone', 'invoicePrefix', 'defaultVatRateBps', 'allowNegativeStock', 'requireExpenseApproval', 'financialYear', 'fiscalLockEpochMs', 'seeded', 'rolePermissions', 'unitsOfMeasure', 'locations', 'paymentMethods', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['shopName', 'address', 'phone', 'invoicePrefix', 'defaultVatRateBps', 'allowNegativeStock', 'requireExpenseApproval', 'financialYear', 'fiscalLockEpochMs', 'seeded', 'rolePermissions', 'unitsOfMeasure', 'locations', 'paymentMethods', 'lastUpdatedBy', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(shopId);
 
         match /categories/{categoryId} {
@@ -302,13 +323,13 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(categoryId) &&
             incoming().keys().hasAll(['shopId', 'name', 'description', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'name', 'description', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'name', 'description', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidCategory(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(categoryId) &&
             isValidCategory(incoming(), shopId) &&
             incoming().shopId == existing().shopId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'lastUpdatedBy', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(categoryId);
         }
 
@@ -317,7 +338,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(productId) &&
             incoming().keys().hasAll(['shopId', 'name', 'sku', 'barcode', 'categoryId', 'categoryName', 'brand', 'unit', 'locationName', 'purchasePricePaisa', 'salesPricePaisa', 'costPricePaisa', 'openingStock', 'minStock', 'currentStock', 'status', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'name', 'sku', 'barcode', 'categoryId', 'categoryName', 'brand', 'unit', 'locationName', 'purchasePricePaisa', 'salesPricePaisa', 'costPricePaisa', 'openingStock', 'minStock', 'currentStock', 'status', 'locationStocks', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'name', 'sku', 'barcode', 'categoryId', 'categoryName', 'brand', 'unit', 'locationName', 'purchasePricePaisa', 'salesPricePaisa', 'costPricePaisa', 'openingStock', 'minStock', 'currentStock', 'status', 'locationStocks', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidProduct(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(productId) &&
             isValidProduct(incoming(), shopId) &&
@@ -325,9 +346,9 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             (
               // Action: Edit Product Master
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sku', 'barcode', 'categoryId', 'categoryName', 'brand', 'unit', 'locationName', 'locationStocks', 'purchasePricePaisa', 'salesPricePaisa', 'minStock', 'status', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sku', 'barcode', 'categoryId', 'categoryName', 'brand', 'unit', 'locationName', 'locationStocks', 'purchasePricePaisa', 'salesPricePaisa', 'minStock', 'status', 'lastUpdatedBy', 'updatedAt']) ||
               // Action: Stock / Cost Valuation Update
-              incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'costPricePaisa', 'purchasePricePaisa', 'locationName', 'locationStocks', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'costPricePaisa', 'purchasePricePaisa', 'locationName', 'locationStocks', 'lastUpdatedBy', 'updatedAt'])
             );
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(productId);
         }
@@ -337,7 +358,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(movementId) &&
             incoming().keys().hasAll(['shopId', 'productId', 'productName', 'movementType', 'quantityDelta', 'balanceAfter', 'unitCostPaisa', 'totalValuePaisa', 'locationFrom', 'locationTo', 'referenceType', 'referenceId', 'note', 'dateEpochMs', 'createdAt']) &&
-            incoming().keys().hasOnly(['shopId', 'productId', 'productName', 'movementType', 'quantityDelta', 'balanceAfter', 'unitCostPaisa', 'totalValuePaisa', 'locationFrom', 'locationTo', 'referenceType', 'referenceId', 'note', 'dateEpochMs', 'createdAt']) &&
+            incoming().keys().hasOnly(['shopId', 'productId', 'productName', 'movementType', 'quantityDelta', 'balanceAfter', 'unitCostPaisa', 'totalValuePaisa', 'locationFrom', 'locationTo', 'referenceType', 'referenceId', 'note', 'dateEpochMs', 'lastUpdatedBy', 'createdAt']) &&
             isValidStockMovement(incoming(), shopId);
           allow update: if false;
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(movementId);
@@ -348,7 +369,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(contactId) &&
             incoming().keys().hasAll(['shopId', 'contactType', 'name', 'mobile', 'email', 'address', 'openingBalancePaisa', 'creditLimitPaisa', 'currentDuePaisa', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'contactType', 'name', 'mobile', 'email', 'address', 'openingBalancePaisa', 'creditLimitPaisa', 'currentDuePaisa', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'contactType', 'name', 'mobile', 'email', 'address', 'openingBalancePaisa', 'creditLimitPaisa', 'currentDuePaisa', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidContact(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(contactId) &&
             isValidContact(incoming(), shopId) &&
@@ -357,9 +378,9 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             (
               // Action: Edit Contact Info
-              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mobile', 'email', 'address', 'creditLimitPaisa', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mobile', 'email', 'address', 'creditLimitPaisa', 'lastUpdatedBy', 'updatedAt']) ||
               // Action: Due Balance Settlement / Invoice Posting
-              incoming().diff(existing()).affectedKeys().hasOnly(['currentDuePaisa', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentDuePaisa', 'lastUpdatedBy', 'updatedAt'])
             );
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(contactId);
         }
@@ -369,7 +390,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(saleId) &&
             incoming().keys().hasAll(['shopId', 'invoiceNumber', 'saleMode', 'status', 'customerId', 'customerName', 'dateEpochMs', 'lines', 'subtotalPaisa', 'discountPaisa', 'vatPaisa', 'totalPaisa', 'paidPaisa', 'duePaisa', 'cogsPaisa', 'paymentMethod', 'delivered', 'invoiced', 'idempotencyKey', 'note', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'invoiceNumber', 'saleMode', 'status', 'customerId', 'customerName', 'dateEpochMs', 'lines', 'subtotalPaisa', 'discountPaisa', 'vatPaisa', 'totalPaisa', 'paidPaisa', 'duePaisa', 'cogsPaisa', 'paymentMethod', 'delivered', 'invoiced', 'idempotencyKey', 'note', 'locationName', 'referenceNumber', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'invoiceNumber', 'saleMode', 'status', 'customerId', 'customerName', 'dateEpochMs', 'lines', 'subtotalPaisa', 'discountPaisa', 'vatPaisa', 'totalPaisa', 'paidPaisa', 'duePaisa', 'cogsPaisa', 'paymentMethod', 'delivered', 'invoiced', 'idempotencyKey', 'note', 'locationName', 'referenceNumber', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidSale(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(saleId) &&
             isValidSale(incoming(), shopId) &&
@@ -380,9 +401,9 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             (
               // Action: Workflow transition (Confirm / Partial or Full Deliver / Invoice / Cancel / Return)
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lines', 'delivered', 'invoiced', 'cogsPaisa', 'paidPaisa', 'duePaisa', 'paymentMethod', 'note', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lines', 'delivered', 'invoiced', 'cogsPaisa', 'paidPaisa', 'duePaisa', 'paymentMethod', 'note', 'lastUpdatedBy', 'updatedAt']) ||
               // Action: Payment allocation
-              incoming().diff(existing()).affectedKeys().hasOnly(['paidPaisa', 'duePaisa', 'paymentMethod', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['paidPaisa', 'duePaisa', 'paymentMethod', 'lastUpdatedBy', 'updatedAt'])
             );
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(saleId);
         }
@@ -392,7 +413,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(purchaseId) &&
             incoming().keys().hasAll(['shopId', 'poNumber', 'status', 'vendorId', 'vendorName', 'dateEpochMs', 'lines', 'subtotalPaisa', 'vatPaisa', 'totalPaisa', 'paidPaisa', 'duePaisa', 'billed', 'idempotencyKey', 'note', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'poNumber', 'status', 'vendorId', 'vendorName', 'dateEpochMs', 'lines', 'subtotalPaisa', 'vatPaisa', 'totalPaisa', 'paidPaisa', 'duePaisa', 'billed', 'idempotencyKey', 'note', 'locationName', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'poNumber', 'status', 'vendorId', 'vendorName', 'dateEpochMs', 'lines', 'subtotalPaisa', 'vatPaisa', 'totalPaisa', 'paidPaisa', 'duePaisa', 'billed', 'idempotencyKey', 'note', 'locationName', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidPurchase(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(purchaseId) &&
             isValidPurchase(incoming(), shopId) &&
@@ -403,9 +424,9 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             (
               // Action: Workflow transition (Confirm / Receive / Bill / Return / Cancel)
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lines', 'billed', 'paidPaisa', 'duePaisa', 'note', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lines', 'billed', 'paidPaisa', 'duePaisa', 'note', 'lastUpdatedBy', 'updatedAt']) ||
               // Action: Vendor payment allocation
-              incoming().diff(existing()).affectedKeys().hasOnly(['paidPaisa', 'duePaisa', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['paidPaisa', 'duePaisa', 'lastUpdatedBy', 'updatedAt'])
             );
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(purchaseId);
         }
@@ -415,7 +436,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(paymentId) &&
             incoming().keys().hasAll(['shopId', 'paymentNumber', 'direction', 'contactId', 'contactName', 'referenceId', 'referenceNumber', 'fromAccountCode', 'toAccountCode', 'method', 'amountPaisa', 'dateEpochMs', 'note', 'idempotencyKey', 'createdAt']) &&
-            incoming().keys().hasOnly(['shopId', 'paymentNumber', 'direction', 'contactId', 'contactName', 'referenceId', 'referenceNumber', 'fromAccountCode', 'toAccountCode', 'method', 'amountPaisa', 'dateEpochMs', 'note', 'idempotencyKey', 'createdAt']) &&
+            incoming().keys().hasOnly(['shopId', 'paymentNumber', 'direction', 'contactId', 'contactName', 'referenceId', 'referenceNumber', 'fromAccountCode', 'toAccountCode', 'method', 'amountPaisa', 'dateEpochMs', 'note', 'idempotencyKey', 'lastUpdatedBy', 'createdAt']) &&
             isValidPayment(incoming(), shopId);
           allow update: if false;
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(paymentId);
@@ -426,7 +447,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(expenseId) &&
             incoming().keys().hasAll(['shopId', 'expenseNumber', 'category', 'description', 'amountPaisa', 'paymentMethod', 'status', 'dateEpochMs', 'receiptRef', 'idempotencyKey', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'expenseNumber', 'category', 'description', 'amountPaisa', 'paymentMethod', 'status', 'dateEpochMs', 'receiptRef', 'idempotencyKey', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'expenseNumber', 'category', 'description', 'amountPaisa', 'paidPaisa', 'paymentMethod', 'status', 'dateEpochMs', 'receiptRef', 'idempotencyKey', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidExpense(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(expenseId) &&
             isValidExpense(incoming(), shopId) &&
@@ -435,7 +456,7 @@ service cloud.firestore {
             incoming().expenseNumber == existing().expenseNumber &&
             incoming().idempotencyKey == existing().idempotencyKey &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentMethod', 'description', 'receiptRef', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paidPaisa', 'paymentMethod', 'description', 'receiptRef', 'lastUpdatedBy', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(expenseId);
         }
 
@@ -444,14 +465,14 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(accountId) &&
             incoming().keys().hasAll(['shopId', 'code', 'name', 'accountType', 'subType', 'balancePaisa', 'systemAccount', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'code', 'name', 'accountType', 'subType', 'balancePaisa', 'systemAccount', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'code', 'name', 'accountType', 'subType', 'balancePaisa', 'systemAccount', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidAccount(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(accountId) &&
             isValidAccount(incoming(), shopId) &&
             incoming().shopId == existing().shopId &&
             incoming().code == existing().code &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'balancePaisa', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'balancePaisa', 'lastUpdatedBy', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(accountId);
         }
 
@@ -460,7 +481,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(entryId) &&
             incoming().keys().hasAll(['shopId', 'entryNumber', 'dateEpochMs', 'referenceType', 'referenceId', 'description', 'status', 'reversedByEntryId', 'totalDebitPaisa', 'totalCreditPaisa', 'lines', 'idempotencyKey', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'entryNumber', 'dateEpochMs', 'referenceType', 'referenceId', 'description', 'status', 'reversedByEntryId', 'totalDebitPaisa', 'totalCreditPaisa', 'lines', 'idempotencyKey', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'entryNumber', 'dateEpochMs', 'referenceType', 'referenceId', 'description', 'status', 'reversedByEntryId', 'totalDebitPaisa', 'totalCreditPaisa', 'lines', 'idempotencyKey', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             incoming().status == 'POSTED' &&
             isValidJournalEntry(incoming(), shopId);
           // Accounting Control: Posted journal entries cannot be silently edited, only reversed or owner-deleted with balance rollback.
@@ -471,7 +492,7 @@ service cloud.firestore {
             incoming().reversedByEntryId.size() >= 1 &&
             incoming().shopId == existing().shopId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reversedByEntryId', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reversedByEntryId', 'lastUpdatedBy', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(entryId);
         }
 
@@ -480,7 +501,7 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(logId) &&
             incoming().keys().hasAll(['shopId', 'actorUid', 'actorRole', 'action', 'module', 'entityId', 'summary', 'createdAt']) &&
-            incoming().keys().hasOnly(['shopId', 'actorUid', 'actorRole', 'action', 'module', 'entityId', 'summary', 'createdAt']) &&
+            incoming().keys().hasOnly(['shopId', 'actorUid', 'actorRole', 'action', 'module', 'entityId', 'summary', 'lastUpdatedBy', 'createdAt']) &&
             isValidAuditLog(incoming(), userId, shopId);
           allow update: if false;
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(logId);
@@ -491,13 +512,13 @@ service cloud.firestore {
           allow list: if isOwner(userId) && isValidId(shopId);
           allow create: if isOwner(userId) && isValidId(shopId) && isValidId(staffId) &&
             incoming().keys().hasAll(['shopId', 'name', 'email', 'phone', 'role', 'active', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['shopId', 'name', 'email', 'phone', 'role', 'active', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['shopId', 'name', 'email', 'phone', 'role', 'active', 'passwordHash', 'passwordSalt', 'passwordUpdatedAtEpochMs', 'lastUpdatedBy', 'createdAt', 'updatedAt']) &&
             isValidStaffMember(incoming(), shopId);
           allow update: if isOwner(userId) && isValidId(shopId) && isValidId(staffId) &&
             isValidStaffMember(incoming(), shopId) &&
             incoming().shopId == existing().shopId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'active', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'active', 'passwordHash', 'passwordSalt', 'passwordUpdatedAtEpochMs', 'lastUpdatedBy', 'updatedAt']);
           allow delete: if isOwner(userId) && isValidId(shopId) && isValidId(staffId);
         }
       }

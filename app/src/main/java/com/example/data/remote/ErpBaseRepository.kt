@@ -35,10 +35,12 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Transaction
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
@@ -57,6 +59,22 @@ class ErpBaseRepository(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
     )
+
+    @Volatile
+    private var activeActorNameOverride: String? = null
+
+    fun setActiveActorName(name: String?) {
+        activeActorNameOverride = name?.trim()?.take(100)?.takeIf { it.isNotBlank() }
+    }
+
+    fun currentActorName(): String {
+        activeActorNameOverride?.let { return it }
+        val user = auth.currentUser
+        val name = user?.displayName?.trim()?.takeIf { it.isNotBlank() }
+            ?: user?.email?.substringBefore("@")?.trim()?.takeIf { it.isNotBlank() }
+            ?: "Shop Owner"
+        return name.take(100)
+    }
 
     fun requireUserId(): String =
         auth.currentUser?.uid
@@ -101,7 +119,7 @@ class ErpBaseRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> = flow {
         val path = "users/$uid"
@@ -123,7 +141,7 @@ class ErpBaseRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeShops(uid: String): Flow<List<Shop>> = flow {
         val path = "users/$uid/shops"
@@ -142,7 +160,7 @@ class ErpBaseRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     fun observeProducts(uid: String, shopId: String) = observeSubCollection(uid, shopId, "products", Product::class.java)
     fun observeCategories(uid: String, shopId: String) = observeSubCollection(uid, shopId, "categories", ProductCategory::class.java)
@@ -200,6 +218,7 @@ class ErpBaseRepository(
         }
 
         // Update or lazily initialize each affected account
+        val actor = currentActorName()
         for ((code, delta) in deltasByCode) {
             val ref = accountDoc(uid, shopId, code)
             val snap = accountSnapshots[code]
@@ -209,6 +228,7 @@ class ErpBaseRepository(
                     ref,
                     mapOf(
                         "balancePaisa" to (oldBal + delta),
+                        "lastUpdatedBy" to actor,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -224,6 +244,7 @@ class ErpBaseRepository(
                         "subType" to (spec?.subType ?: "GENERAL"),
                         "balancePaisa" to delta,
                         "systemAccount" to true,
+                        "lastUpdatedBy" to actor,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -255,6 +276,7 @@ class ErpBaseRepository(
                     )
                 },
                 "idempotencyKey" to idempotencyKey,
+                "lastUpdatedBy" to actor,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -283,6 +305,7 @@ class ErpBaseRepository(
                 "module" to module.take(40),
                 "entityId" to entityId.take(128),
                 "summary" to summary.take(300),
+                "lastUpdatedBy" to currentActorName(),
                 "createdAt" to FieldValue.serverTimestamp()
             )
         )
@@ -375,13 +398,18 @@ class ErpBaseRepository(
             }
         }
 
+        val actor = currentActorName()
         for ((code, delta) in rollbackDeltas) {
             val snap = acctSnaps[code]
             if (snap != null && snap.exists() && delta != 0L) {
                 val oldBal = snap.getLong("balancePaisa") ?: 0L
                 tx.update(
                     snap.reference,
-                    mapOf("balancePaisa" to (oldBal + delta), "updatedAt" to FieldValue.serverTimestamp())
+                    mapOf(
+                        "balancePaisa" to (oldBal + delta),
+                        "lastUpdatedBy" to actor,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
             }
         }
@@ -411,7 +439,7 @@ class ErpBaseRepository(
         for ((prodId, snap) in prodSnaps) {
             if (!snap.exists()) continue
             val curStock = snap.getLong("currentStock") ?: 0L
-            val fallbackLoc = (snap.getString("locationName") ?: "Main Store").ifBlank { "Main Store" }
+            val fallbackLoc = (snap.getString("locationName") ?: "Main Warehouse").ifBlank { "Main Warehouse" }
             val rawLoc = snap.get("locationStocks") as? Map<String, Any?>
             val locMap = linkedMapOf<String, Long>()
             if (rawLoc.isNullOrEmpty()) {
@@ -434,7 +462,7 @@ class ErpBaseRepository(
             val st = states[prodId]
             if (st != null && qtyDelta != 0L) {
                 st.currentStock = maxOf(0L, st.currentStock - qtyDelta)
-                val defaultLoc = (st.snap.getString("locationName") ?: "Main Store").ifBlank { "Main Store" }
+                val defaultLoc = (st.snap.getString("locationName") ?: "Main Warehouse").ifBlank { "Main Warehouse" }
                 if (qtyDelta < 0L) {
                     // Stock previously left locationFrom -> restore it back
                     val loc = locFrom.ifBlank { defaultLoc }
@@ -449,6 +477,7 @@ class ErpBaseRepository(
             tx.delete(mov.reference)
         }
 
+        val actor = currentActorName()
         for ((_, st) in states) {
             if (st.dirty) {
                 tx.update(
@@ -456,6 +485,7 @@ class ErpBaseRepository(
                     mapOf(
                         "currentStock" to st.currentStock,
                         "locationStocks" to st.locStocks,
+                        "lastUpdatedBy" to actor,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -481,6 +511,7 @@ class ErpBaseRepository(
                 if (activeShopId.isNotBlank()) {
                     val shopSnap = shopDoc(uid, activeShopId).get().await()
                     if (shopSnap.exists()) {
+                        cleanupLegacySeededStaff(uid, activeShopId)
                         return Result.success(activeShopId)
                     }
                 }
@@ -490,7 +521,7 @@ class ErpBaseRepository(
             val user = auth.currentUser
             val displayName = user?.displayName?.takeIf { it.isNotBlank() } ?: "Shop Owner"
             val email = user?.email.orEmpty()
-            val now = System.currentTimeMillis()
+            val ownerPhone = user?.phoneNumber?.trim()?.take(30).orEmpty()
             val batch = db.batch()
 
             // 1. User Profile
@@ -509,14 +540,15 @@ class ErpBaseRepository(
                 )
             )
 
-            // 2. Active Shop Profile
+            // 2. Active Shop Profile (completely fresh first-time shop with default payment methods & Main Warehouse)
+            val actor = displayName.take(100)
             batch.set(
                 shopDoc(uid, shopId),
                 mapOf(
                     "ownerId" to uid,
-                    "shopName" to "Dhaka Smart Mart",
-                    "address" to "House 14, Road 11, Banani, Dhaka-1213",
-                    "phone" to "+880 1711-004580",
+                    "shopName" to "My Shop",
+                    "address" to "",
+                    "phone" to ownerPhone,
                     "currencyCode" to "BDT",
                     "currencySymbol" to "৳",
                     "timezone" to "Asia/Dhaka",
@@ -526,29 +558,18 @@ class ErpBaseRepository(
                     "requireExpenseApproval" to true,
                     "financialYear" to "2026-2027",
                     "fiscalLockEpochMs" to 0L,
-                    "seeded" to true,
+                    "seeded" to false,
                     "rolePermissions" to PermissionGuard.defaultRolePermissionsMap(),
                     "unitsOfMeasure" to ShopMasterDefaults.DEFAULT_UNITS,
                     "locations" to ShopMasterDefaults.DEFAULT_LOCATIONS,
                     "paymentMethods" to ShopMasterDefaults.DEFAULT_PAYMENT_METHODS.map { it.toMap() },
+                    "lastUpdatedBy" to actor,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
 
-            // 3. Default Chart of Accounts with balanced opening equity
-            // Assets: Cash 125,000 + Bank 250,000 + MFS 45,000 + Inventory 266,500 + AR 18,500 = 705,000 BDT
-            // Liabilities: AP 25,000 BDT -> Owner's Equity = 680,000 BDT (Balanced!)
-            val openingBalances = mapOf(
-                ChartOfAccountsDefaults.CASH to 12_500_000L,
-                ChartOfAccountsDefaults.BANK to 25_000_000L,
-                ChartOfAccountsDefaults.MFS to 4_500_000L,
-                ChartOfAccountsDefaults.AR to 1_850_000L,
-                ChartOfAccountsDefaults.INVENTORY to 26_650_000L,
-                ChartOfAccountsDefaults.AP to 2_500_000L,
-                ChartOfAccountsDefaults.EQUITY to 68_000_000L
-            )
-
+            // 3. Default Chart of Accounts (clean zero opening balances)
             for (spec in ChartOfAccountsDefaults.DEFAULT_ACCOUNTS) {
                 batch.set(
                     accountDoc(uid, shopId, spec.code),
@@ -558,244 +579,28 @@ class ErpBaseRepository(
                         "name" to spec.name,
                         "accountType" to spec.accountType.name,
                         "subType" to spec.subType,
-                        "balancePaisa" to (openingBalances[spec.code] ?: 0L),
+                        "balancePaisa" to 0L,
                         "systemAccount" to true,
+                        "lastUpdatedBy" to actor,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
 
-            // 4. Balanced Opening Journal Entry
-            batch.set(
-                shopSubCol(uid, shopId, "journal_entries").document("je_opening_001"),
-                mapOf(
-                    "shopId" to shopId,
-                    "entryNumber" to "JE-0001",
-                    "dateEpochMs" to (now - 3L * 86_400_000L),
-                    "referenceType" to "OPENING",
-                    "referenceId" to shopId,
-                    "description" to "Opening Balances — Cash, Bank, MFS, Inventory, AR & AP",
-                    "status" to "POSTED",
-                    "reversedByEntryId" to "",
-                    "totalDebitPaisa" to 70_500_000L,
-                    "totalCreditPaisa" to 70_500_000L,
-                    "lines" to listOf(
-                        mapOf("accountCode" to "1001", "accountName" to "Cash in Hand", "debitPaisa" to 12_500_000L, "creditPaisa" to 0L),
-                        mapOf("accountCode" to "1002", "accountName" to "Bank Account (BRAC / City)", "debitPaisa" to 25_000_000L, "creditPaisa" to 0L),
-                        mapOf("accountCode" to "1003", "accountName" to "Mobile Banking (bKash / Nagad)", "debitPaisa" to 4_500_000L, "creditPaisa" to 0L),
-                        mapOf("accountCode" to "1100", "accountName" to "Accounts Receivable", "debitPaisa" to 1_850_000L, "creditPaisa" to 0L),
-                        mapOf("accountCode" to "1200", "accountName" to "Inventory Asset", "debitPaisa" to 26_650_000L, "creditPaisa" to 0L),
-                        mapOf("accountCode" to "2001", "accountName" to "Accounts Payable", "debitPaisa" to 0L, "creditPaisa" to 2_500_000L),
-                        mapOf("accountCode" to "3001", "accountName" to "Owner's Equity", "debitPaisa" to 0L, "creditPaisa" to 68_000_000L)
-                    ),
-                    "idempotencyKey" to "seed_opening_001",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            // 5. Categories
-            val categories = listOf(
-                Triple("cat_grocery", "Grocery & Staples", "Rice, oil, lentils, flour"),
-                Triple("cat_beverage", "Beverages & Dairy", "Tea, coffee, milk, juices"),
-                Triple("cat_personal", "Personal Care", "Soaps, shampoos, skincare"),
-                Triple("cat_electronics", "Home & Electronics", "LED bulbs, accessories, batteries")
-            )
-            for ((catId, name, desc) in categories) {
-                batch.set(
-                    shopSubCol(uid, shopId, "categories").document(catId),
-                    mapOf(
-                        "shopId" to shopId,
-                        "name" to name,
-                        "description" to desc,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-
-            // 6. Products (Total inventory value = 120*340 + 80*880 + 150*260 + 200*320 + 4*1150 + 60*800 = 40800+70400+39000+64000+4600+48000 = 266,800 -> exact match!)
-            // Wait: 120*34000=4,080,000; 80*88000=7,040,000; 150*26000=3,900,000; 200*32000=6,400,000; 4*115000=460,000; 60*79500=4,770,000 => Sum = 26,650,000 paisa (266,500 BDT)!
-            data class SeedProduct(
-                val id: String, val name: String, val sku: String, val barcode: String,
-                val catId: String, val catName: String, val brand: String, val unit: String,
-                val costPaisa: Long, val salesPaisa: Long, val stock: Long, val minStock: Long
-            )
-            val seedProducts = listOf(
-                SeedProduct("prod_rice", "Miniket Rice 5kg", "GRC-101", "8941100101011", "cat_grocery", "Grocery & Staples", "Aarong", "Bag", 34_000L, 41_000L, 120L, 20L),
-                SeedProduct("prod_oil", "Rupchanda Soybean Oil 5L", "GRC-102", "8941100101028", "cat_grocery", "Grocery & Staples", "Rupchanda", "Bottle", 88_000L, 96_000L, 80L, 15L),
-                SeedProduct("prod_tea", "Ispahani Mirzapore Tea 400g", "BEV-201", "8941100202017", "cat_beverage", "Beverages & Dairy", "Ispahani", "Pack", 26_000L, 33_000L, 150L, 25L),
-                SeedProduct("prod_milk", "Dano Full Cream Milk 400g", "BEV-202", "8941100202024", "cat_beverage", "Beverages & Dairy", "Arla Dano", "Pack", 32_000L, 39_500L, 200L, 30L),
-                SeedProduct("prod_bulb", "Walton 18W LED Bulb Pack", "ELC-401", "8941100404015", "cat_electronics", "Home & Electronics", "Walton", "Box", 115_000L, 145_000L, 4L, 10L),
-                SeedProduct("prod_shampoo", "Sunsilk Black Shine 650ml", "PRC-301", "8941100303016", "cat_personal", "Personal Care", "Unilever", "Bottle", 79_500L, 95_000L, 60L, 12L)
-            )
-            for (p in seedProducts) {
-                batch.set(
-                    shopSubCol(uid, shopId, "products").document(p.id),
-                    mapOf(
-                        "shopId" to shopId,
-                        "name" to p.name,
-                        "sku" to p.sku,
-                        "barcode" to p.barcode,
-                        "categoryId" to p.catId,
-                        "categoryName" to p.catName,
-                        "brand" to p.brand,
-                        "unit" to p.unit,
-                        "locationName" to "Main Store",
-                        "purchasePricePaisa" to p.costPaisa,
-                        "salesPricePaisa" to p.salesPaisa,
-                        "costPricePaisa" to p.costPaisa,
-                        "openingStock" to p.stock,
-                        "minStock" to p.minStock,
-                        "currentStock" to p.stock,
-                        "status" to "ACTIVE",
-                        "locationStocks" to mapOf("Main Store" to p.stock),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                batch.set(
-                    shopSubCol(uid, shopId, "stock_movements").document("mov_open_${p.id}"),
-                    mapOf(
-                        "shopId" to shopId,
-                        "productId" to p.id,
-                        "productName" to p.name,
-                        "movementType" to "OPENING",
-                        "quantityDelta" to p.stock,
-                        "balanceAfter" to p.stock,
-                        "unitCostPaisa" to p.costPaisa,
-                        "totalValuePaisa" to (p.stock * p.costPaisa),
-                        "locationFrom" to "Opening",
-                        "locationTo" to "Main Store",
-                        "referenceType" to "OPENING",
-                        "referenceId" to p.id,
-                        "note" to "Opening stock entry",
-                        "dateEpochMs" to (now - 3L * 86_400_000L),
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-
-            // 7. Contacts (Customers & Vendors matching AR 18,500 BDT & AP 25,000 BDT)
-            batch.set(
-                shopSubCol(uid, shopId, "contacts").document("cust_karim"),
-                mapOf(
-                    "shopId" to shopId,
-                    "contactType" to "CUSTOMER",
-                    "name" to "Karim Super Store",
-                    "mobile" to "+880 1812-334455",
-                    "email" to "karim.store@example.com",
-                    "address" to "Uttara Sector 7, Dhaka",
-                    "openingBalancePaisa" to 1_850_000L,
-                    "creditLimitPaisa" to 10_000_000L,
-                    "currentDuePaisa" to 1_850_000L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.set(
-                shopSubCol(uid, shopId, "contacts").document("cust_farhana"),
-                mapOf(
-                    "shopId" to shopId,
-                    "contactType" to "CUSTOMER",
-                    "name" to "Farhana Akter",
-                    "mobile" to "+880 1911-778899",
-                    "email" to "farhana@example.com",
-                    "address" to "Dhanmondi 27, Dhaka",
-                    "openingBalancePaisa" to 0L,
-                    "creditLimitPaisa" to 5_000_000L,
-                    "currentDuePaisa" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.set(
-                shopSubCol(uid, shopId, "contacts").document("vend_city"),
-                mapOf(
-                    "shopId" to shopId,
-                    "contactType" to "VENDOR",
-                    "name" to "City Wholesale Distributors",
-                    "mobile" to "+880 1715-220011",
-                    "email" to "orders@citywholesale.bd",
-                    "address" to "Chawk Bazar, Old Dhaka",
-                    "openingBalancePaisa" to 2_500_000L,
-                    "creditLimitPaisa" to 50_000_000L,
-                    "currentDuePaisa" to 2_500_000L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.set(
-                shopSubCol(uid, shopId, "contacts").document("vend_bengal"),
-                mapOf(
-                    "shopId" to shopId,
-                    "contactType" to "VENDOR",
-                    "name" to "Bengal FMCG Trading",
-                    "mobile" to "+880 1611-908070",
-                    "email" to "supply@bengalfmcg.bd",
-                    "address" to "Tejgaon Industrial Area, Dhaka",
-                    "openingBalancePaisa" to 0L,
-                    "creditLimitPaisa" to 30_000_000L,
-                    "currentDuePaisa" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            // 8. Staff Directory
+            // 4. Staff Directory (only the signed-in Google owner as Admin — completely fresh, zero transactions/logs)
             batch.set(
                 shopSubCol(uid, shopId, "staff").document("staff_owner"),
                 mapOf(
                     "shopId" to shopId,
                     "name" to displayName.take(100),
                     "email" to email,
-                    "phone" to "+880 1711-004580",
+                    "phone" to ownerPhone,
                     "role" to UserRole.ADMIN.name,
                     "active" to true,
+                    "lastUpdatedBy" to actor,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.set(
-                shopSubCol(uid, shopId, "staff").document("staff_manager"),
-                mapOf(
-                    "shopId" to shopId,
-                    "name" to "Tanvir Ahmed",
-                    "email" to "tanvir@smartmart.bd",
-                    "phone" to "+880 1712-445566",
-                    "role" to UserRole.SHOP_MANAGER.name,
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.set(
-                shopSubCol(uid, shopId, "staff").document("staff_cashier"),
-                mapOf(
-                    "shopId" to shopId,
-                    "name" to "Nusrat Jahan",
-                    "email" to "nusrat@smartmart.bd",
-                    "phone" to "+880 1819-667788",
-                    "role" to UserRole.SALESPERSON.name,
-                    "active" to true,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
-            // 9. Initial Audit Log
-            batch.set(
-                shopSubCol(uid, shopId, "audit_logs").document("aud_init_001"),
-                mapOf(
-                    "shopId" to shopId,
-                    "actorUid" to uid,
-                    "actorRole" to UserRole.ADMIN.name,
-                    "action" to "INITIALIZE_SHOP",
-                    "module" to "SETTINGS",
-                    "entityId" to shopId,
-                    "summary" to "Initialized Dhaka Smart Mart with balanced Chart of Accounts and opening stock",
-                    "createdAt" to FieldValue.serverTimestamp()
                 )
             )
 
@@ -810,15 +615,68 @@ class ErpBaseRepository(
     }
 
     /**
+     * Removes untouched legacy sample staff documents (`staff_manager` / `staff_cashier`)
+     * that older versions auto-seeded during initial Google sign-in.
+     */
+    private suspend fun cleanupLegacySeededStaff(uid: String, shopId: String) {
+        try {
+            val legacySeeds = listOf(
+                Triple("staff_manager", "Tanvir Ahmed", "tanvir@smartmart.bd"),
+                Triple("staff_cashier", "Nusrat Jahan", "nusrat@smartmart.bd")
+            )
+            val refsToDelete = mutableListOf<DocumentReference>()
+            for ((docId, expectedName, expectedEmail) in legacySeeds) {
+                val ref = shopSubCol(uid, shopId, "staff").document(docId)
+                val snap = ref.get().await()
+                if (snap.exists()) {
+                    val name = snap.getString("name").orEmpty()
+                    val email = snap.getString("email").orEmpty()
+                    val passwordHash = snap.getString("passwordHash").orEmpty()
+                    if (name == expectedName && email.equals(expectedEmail, ignoreCase = true) && passwordHash.isBlank()) {
+                        refsToDelete.add(ref)
+                    }
+                }
+            }
+            if (refsToDelete.isNotEmpty()) {
+                val batch = db.batch()
+                refsToDelete.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-fatal cleanup; never block workspace initialization
+        }
+    }
+
+    /**
      * Permanently deletes all Firestore data owned by the authenticated user across all shops
      * and then deletes the Firebase Authentication account.
+     * Proactively re-authenticates via [reauthenticateIfNeeded] when the last sign-in is older
+     * than 4 minutes so Firestore data is never wiped without also completing Auth deletion.
      */
-    suspend fun deleteAccountPermanently(): Result<Unit> {
+    suspend fun deleteAccountPermanently(
+        reauthenticateIfNeeded: (suspend () -> Result<Unit>)? = null
+    ): Result<Unit> {
         val user = auth.currentUser
             ?: return Result.failure(IllegalStateException("No authenticated user found."))
         val uid = user.uid
         val path = "users/$uid"
         return try {
+            // 1. Proactively verify fresh Google sign-in before deleting any Firestore data
+            val lastSignInMs = user.metadata?.lastSignInTimestamp ?: 0L
+            val sessionAgeMs = System.currentTimeMillis() - lastSignInMs
+            if (reauthenticateIfNeeded != null && (lastSignInMs == 0L || sessionAgeMs > 4L * 60_000L)) {
+                val reauthRes = reauthenticateIfNeeded()
+                if (reauthRes.isFailure) {
+                    return Result.failure(
+                        reauthRes.exceptionOrNull()
+                            ?: IllegalStateException("Google verification required before deleting account.")
+                    )
+                }
+            }
+
+            // 2. Delete every subcollection across every shop, every shop doc, and the root user doc
             val subCollections = listOf(
                 "categories", "products", "stock_movements", "contacts",
                 "sales", "purchases", "payments", "expenses",
@@ -847,15 +705,30 @@ class ErpBaseRepository(
                 batch.commit().await()
             }
 
-            // Delete Firebase Auth account
-            user.delete().await()
+            // 3. Permanently delete Firebase Auth account (with automatic re-auth retry if required)
+            try {
+                user.delete().await()
+            } catch (recentErr: FirebaseAuthRecentLoginRequiredException) {
+                if (reauthenticateIfNeeded != null) {
+                    val retryReauth = reauthenticateIfNeeded()
+                    if (retryReauth.isFailure) {
+                        return Result.failure(
+                            retryReauth.exceptionOrNull()
+                                ?: IllegalStateException("Google verification required to finish deleting your login account.")
+                        )
+                    }
+                    user.delete().await()
+                } else {
+                    throw recentErr
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: FirebaseAuthRecentLoginRequiredException) {
             Result.failure(
                 IllegalStateException(
-                    "Your cloud shop data was wiped, but Google requires a fresh sign-in to finalize Auth deletion. Please sign in again and tap Delete Account once more."
+                    "Google requires a fresh sign-in to finalize account deletion. Please sign in again and tap Delete Account once more."
                 )
             )
         } catch (e: Exception) {

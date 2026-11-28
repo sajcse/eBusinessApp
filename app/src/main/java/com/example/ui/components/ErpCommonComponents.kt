@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -60,6 +63,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +80,84 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.MonoFontFamily
+
+@Composable
+fun CompactSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "Search",
+    testTag: String? = null
+) {
+    val active = value.isNotBlank()
+    Surface(
+        shape = RoundedCornerShape(11.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (active) 1.3.dp else 1.dp,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .height(38.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = contentDescription,
+                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable { onValueChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun KpiCard(
@@ -178,7 +260,7 @@ fun StatusPill(
 fun statusColorFor(status: String): Color = when (status.uppercase()) {
     "INVOICED", "PAID", "POSTED", "BILLED", "RECEIVED", "ACTIVE", "APPROVED" -> EmeraldSuccess
     "RETURNED", "CANCELLED", "REJECTED", "INACTIVE" -> CrimsonAlert
-    "DRAFT", "CONFIRMED", "DELIVERED", "PARTIAL_DELIVERED", "PARTIAL_RECEIVED", "SUBMITTED", "UNPAID", "REVERSED" -> AmberWarning
+    "DRAFT", "CONFIRMED", "DELIVERED", "PARTIAL_DELIVERED", "PARTIAL_RECEIVED", "PARTIAL_PAID", "SUBMITTED", "UNPAID", "REVERSED" -> AmberWarning
     else -> Color(0xFF1D56C6)
 }
 
@@ -1127,11 +1209,12 @@ fun SelectProductForOrderDialog(
             }
         },
         confirmButton = {
-            if (pickedProduct != null) {
+            val currentPicked = pickedProduct
+            if (currentPicked != null) {
                 Button(
                     enabled = parsedQty > 0L && parsedPricePaisa >= 0L,
                     onClick = {
-                        onConfirm(pickedProduct!!, parsedQty, parsedPricePaisa)
+                        onConfirm(currentPicked, parsedQty, parsedPricePaisa)
                     },
                     modifier = Modifier.testTag("confirm_order_product_button")
                 ) {
@@ -1144,4 +1227,67 @@ fun SelectProductForOrderDialog(
         }
     )
 }
+
+/**
+ * Builds dropdown options ("ALL" -> "All Users" + distinct sorted non-blank user names)
+ * from record `lastUpdatedBy` values combined with shop staff names and active user name.
+ */
+fun collectUpdatedByOptions(
+    recordValues: List<String>,
+    staffNames: List<String> = emptyList(),
+    activeUserName: String = ""
+): List<Pair<String, String>> {
+    val names = linkedSetOf<String>()
+    recordValues.forEach { v -> val t = v.trim(); if (t.isNotBlank()) names.add(t) }
+    staffNames.forEach { v -> val t = v.trim(); if (t.isNotBlank()) names.add(t) }
+    if (activeUserName.isNotBlank()) names.add(activeUserName.trim())
+    val sorted = names.sortedBy { it.lowercase() }.map { it to it }
+    return listOf("ALL" to "All Users") + sorted
+}
+
+/**
+ * Matches a record's `lastUpdatedBy` field against a selected filter value ("ALL" or user name).
+ */
+fun matchesUpdatedBy(recordUpdatedBy: String, selectedFilter: String): Boolean {
+    if (selectedFilter == "ALL" || selectedFilter.isBlank()) return true
+    return recordUpdatedBy.trim().equals(selectedFilter.trim(), ignoreCase = true)
+}
+
+/**
+ * Compact pill displaying who last created or updated a record.
+ */
+@Composable
+fun LastUpdatedByTag(
+    updatedBy: String,
+    modifier: Modifier = Modifier
+) {
+    val label = updatedBy.trim()
+    if (label.isBlank()) return
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Person,
+                contentDescription = "Last updated by",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = "Last updated by: $label",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Receipt
@@ -50,7 +52,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -93,8 +95,10 @@ import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
 import com.example.domain.SaleStatus
+import com.example.ui.components.CompactSearchBar
 import com.example.ui.components.DeletionTargetPreview
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.OrderProductOption
 import com.example.ui.components.PartialFulfillmentDialog
 import com.example.ui.components.PartialFulfillmentItem
@@ -105,6 +109,8 @@ import com.example.ui.components.QuickAddContactDialog
 import com.example.ui.components.SelectProductForOrderDialog
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TransactionAuditHistoryDialog
+import com.example.ui.components.collectUpdatedByOptions
+import com.example.ui.components.matchesUpdatedBy
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
@@ -138,8 +144,17 @@ fun SalesScreen(
         PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_SALES, state.activeShop.rolePermissions)
     }
 
+    val monthOptions = remember(state.sales) {
+        InventoryReportEngine.collectMonthOptions(state.sales.map { it.dateEpochMs })
+    }
+    val latestMonthKey = remember(monthOptions) {
+        monthOptions.firstOrNull { it.first != "ALL" }?.first
+            ?: InventoryReportEngine.monthKeyOf(System.currentTimeMillis())
+    }
+
     var statusFilter by remember { mutableStateOf("ALL") }
-    var monthFilter by remember { mutableStateOf("ALL") }
+    var monthFilter by remember(state.activeShop.id) { mutableStateOf(latestMonthKey) }
+    var updatedByFilter by remember(state.activeShop.id) { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
     var showNewSaleDialog by remember { mutableStateOf(false) }
     var initialSaleMode by remember { mutableStateOf("POS") }
@@ -156,10 +171,6 @@ fun SalesScreen(
         selectionMode = false
         selectedSaleIds = emptySet()
     }
-
-    val monthOptions = remember(state.sales) {
-        InventoryReportEngine.collectMonthOptions(state.sales.map { it.dateEpochMs })
-    }
     val statusOptions = listOf(
         "ALL" to "All Sales",
         "POS" to "Quick POS",
@@ -172,10 +183,17 @@ fun SalesScreen(
         "INVOICED" to "Invoiced",
         "RETURNED" to "Returns"
     )
+    val updatedByOptions = remember(state.sales, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.sales.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
     val selectedStatusLabel = statusOptions.firstOrNull { it.first == statusFilter }?.second ?: "All Sales"
-    val hasActiveFilters = statusFilter != "ALL" || monthFilter != "ALL" || searchQuery.isNotBlank()
+    val hasActiveFilters = statusFilter != "ALL" || monthFilter != "ALL" || updatedByFilter != "ALL" || searchQuery.isNotBlank()
 
-    val filteredSales = remember(state.sales, statusFilter, monthFilter, searchQuery) {
+    val filteredSales = remember(state.sales, statusFilter, monthFilter, updatedByFilter, searchQuery) {
         state.sales.filter { s ->
             val matchStatus = when (statusFilter) {
                 "ALL" -> true
@@ -185,13 +203,15 @@ fun SalesScreen(
                 else -> s.status == statusFilter
             }
             val matchMonth = InventoryReportEngine.matchesMonth(s.dateEpochMs, monthFilter)
+            val matchUpdatedBy = matchesUpdatedBy(s.lastUpdatedBy, updatedByFilter)
             val matchSearch = searchQuery.isBlank() ||
                 s.invoiceNumber.contains(searchQuery, ignoreCase = true) ||
                 s.effectiveReference().contains(searchQuery, ignoreCase = true) ||
                 s.saleTypeLabel().contains(searchQuery, ignoreCase = true) ||
                 s.customerName.contains(searchQuery, ignoreCase = true) ||
-                s.locationName.contains(searchQuery, ignoreCase = true)
-            matchStatus && matchMonth && matchSearch
+                s.locationName.contains(searchQuery, ignoreCase = true) ||
+                s.lastUpdatedBy.contains(searchQuery, ignoreCase = true)
+            matchStatus && matchMonth && matchUpdatedBy && matchSearch
         }
     }
 
@@ -211,16 +231,22 @@ fun SalesScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
             if (!selectionMode) {
-                ExtendedFloatingActionButton(
+                SmallFloatingActionButton(
                     onClick = { initialSaleMode = "POS"; showNewSaleDialog = true },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = "New POS Sale") },
-                    text = { Text("Quick POS", fontWeight = FontWeight.SemiBold) },
+                    shape = RoundedCornerShape(14.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = Color.White,
                     modifier = Modifier.testTag("new_pos_sale_fab")
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "New POS Sale",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -228,13 +254,13 @@ fun SalesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // 1. Compact Executive Today's Sales Summary Banner + Quick Actions
             item(key = "sales_banner") {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(16.dp),
                     shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -242,9 +268,9 @@ fun SalesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -258,7 +284,7 @@ fun SalesScreen(
                                     )
                                     Text(
                                         text = MoneyUtils.formatBdt(todaySalesPaisa, lang),
-                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                        style = MaterialTheme.typography.titleLarge.copy(
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -284,13 +310,13 @@ fun SalesScreen(
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.WarningAmber,
                                                 contentDescription = "Filter Due Sales",
                                                 tint = if (statusFilter == "DUE") Color(0xFF1E293B) else Color(0xFFFDE68A),
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = "$dueSalesCount Due",
@@ -309,35 +335,35 @@ fun SalesScreen(
                             ) {
                                 Surface(
                                     onClick = { initialSaleMode = "POS"; showNewSaleDialog = true },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = Color.White,
-                                    modifier = Modifier.weight(1f).height(40.dp).testTag("quick_pos_button")
+                                    modifier = Modifier.weight(1f).height(34.dp).testTag("quick_pos_button")
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Filled.PointOfSale, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Quick POS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = RoyalBlue)
+                                        Icon(Icons.Filled.PointOfSale, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Quick POS", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = RoyalBlue)
                                     }
                                 }
                                 Surface(
                                     onClick = { initialSaleMode = "ORDER"; showNewSaleDialog = true },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = Color.White.copy(alpha = 0.16f),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                                    modifier = Modifier.weight(1f).height(40.dp).testTag("new_sales_order_button")
+                                    modifier = Modifier.weight(1f).height(34.dp).testTag("new_sales_order_button")
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxSize(),
                                         horizontalArrangement = Arrangement.Center,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Filled.Receipt, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Sales Order", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Icon(Icons.Filled.Receipt, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Sales Order", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = Color.White)
                                     }
                                 }
                             }
@@ -346,40 +372,25 @@ fun SalesScreen(
                 }
             }
 
-            // 2. Single-line Search Input with Clear Button
-            item(key = "sales_search") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Search invoice #, ref, customer...",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search sales") },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("sales_search_input")
-                )
-            }
-
-            // 3. Compact 1-Line Filter Row: Type/Status + Month
-            item(key = "sales_filters_row") {
+            // 2. Single-Line Search + Status + Month + Updated By Filter Row
+            item(key = "sales_search_and_filters_row") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    CompactSearchBar(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Search invoice, customer...",
+                        contentDescription = "Search sales",
+                        testTag = "sales_search_input",
+                        modifier = Modifier.width(165.dp)
+                    )
                     ReportFilterDropdown(
-                        label = "Type / Status",
+                        label = "Status",
                         selectedValue = selectedStatusLabel,
                         icon = Icons.Filled.FilterList,
                         options = statusOptions,
@@ -388,11 +399,11 @@ fun SalesScreen(
                         onSelect = { statusFilter = it },
                         testTag = "sales_status_filter",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
                     )
                     ReportFilterDropdown(
                         label = "Month",
-                        selectedValue = if (monthFilter == "ALL") "All Months" else InventoryReportEngine.formatMonthLabel(monthFilter),
+                        selectedValue = if (monthFilter == "ALL") "All" else InventoryReportEngine.formatMonthLabel(monthFilter),
                         icon = Icons.Filled.CalendarMonth,
                         options = monthOptions,
                         selectedKey = monthFilter,
@@ -400,7 +411,19 @@ fun SalesScreen(
                         onSelect = { monthFilter = it },
                         testTag = "sales_month_filter",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
+                    )
+                    ReportFilterDropdown(
+                        label = "Updated By",
+                        selectedValue = if (updatedByFilter == "ALL") "All" else updatedByFilter,
+                        icon = Icons.Filled.Person,
+                        options = updatedByOptions,
+                        selectedKey = updatedByFilter,
+                        isActive = updatedByFilter != "ALL",
+                        onSelect = { updatedByFilter = it },
+                        testTag = "sales_updated_by_filter",
+                        compact = true,
+                        inline = true
                     )
                 }
             }
@@ -425,7 +448,7 @@ fun SalesScreen(
                                 text = "${filteredSales.size} of ${state.sales.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -439,14 +462,15 @@ fun SalesScreen(
                                     onClick = {
                                         statusFilter = "ALL"
                                         monthFilter = "ALL"
+                                        updatedByFilter = "ALL"
                                         searchQuery = ""
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("sales_reset_filters")
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp).testTag("sales_reset_filters")
                                 ) {
-                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(3.dp))
-                                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                             if (canDeleteSales && filteredSales.isNotEmpty()) {
@@ -455,8 +479,8 @@ fun SalesScreen(
                                         selectionMode = !selectionMode
                                         if (!selectionMode) selectedSaleIds = emptySet()
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("sales_select_mode_button")
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp).testTag("sales_select_mode_button")
                                 ) {
                                     Icon(Icons.Filled.CheckBox, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -586,7 +610,7 @@ fun SalesScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${MoneyUtils.formatDateTime(sale.dateEpochMs)} • ${sale.locationName.ifBlank { "Main Store" }} • ${sale.paymentMethod}",
+                                            text = "${MoneyUtils.formatDateTime(sale.dateEpochMs)} • ${sale.locationName.ifBlank { "Main Warehouse" }} • ${sale.paymentMethod}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -690,6 +714,7 @@ fun SalesScreen(
                                     duePaisa = dueDisplay,
                                     lang = lang
                                 )
+                                LastUpdatedByTag(sale.lastUpdatedBy)
 
                                 // Compact Action Row (zero wasted vertical space, always-visible PDF)
                                 if (!selectionMode) {
@@ -808,7 +833,7 @@ fun SalesScreen(
                     }
                 }
             }
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(64.dp)) }
         }
     }
 
@@ -894,8 +919,9 @@ fun SalesScreen(
                         Text(activePreview.effectiveReference(), style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily))
                     }
                     Text("Customer: ${activePreview.customerName}", style = MaterialTheme.typography.bodySmall)
-                    Text("Location: ${activePreview.locationName.ifBlank { "Main Store" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Location: ${activePreview.locationName.ifBlank { "Main Warehouse" }}", style = MaterialTheme.typography.bodySmall)
                     Text("Date: ${MoneyUtils.formatDateTime(activePreview.dateEpochMs)}", style = MaterialTheme.typography.bodySmall)
+                    LastUpdatedByTag(activePreview.lastUpdatedBy)
                     HorizontalDivider()
                     activePreview.lines.forEach { line ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1086,7 +1112,7 @@ fun SalesScreen(
     // Per-Product Partial Delivery Selection Dialog
     val pDeliver = partialDeliverSale
     if (pDeliver != null) {
-        val loc = pDeliver.locationName.ifBlank { "Main Store" }
+        val loc = pDeliver.locationName.ifBlank { "Main Warehouse" }
         val prodById = remember(state.products) { state.products.associateBy { it.id } }
         val dialogItems = remember(pDeliver, prodById) {
             pDeliver.lines.mapIndexed { idx, line ->
@@ -1149,7 +1175,7 @@ private fun NewSalePosDialog(
         }
     }
 
-    var selectedLocation by remember { mutableStateOf(locations.firstOrNull() ?: "Main Store") }
+    var selectedLocation by remember { mutableStateOf(locations.firstOrNull() ?: "Main Warehouse") }
     var applyVat by remember { mutableStateOf(state.activeShop.defaultVatRateBps > 0) }
     var discountBdt by remember { mutableStateOf("0") }
     var note by remember { mutableStateOf("") }

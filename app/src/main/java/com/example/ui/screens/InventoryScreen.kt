@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
@@ -44,7 +46,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,8 +83,12 @@ import com.example.domain.InventoryEngine
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
+import com.example.ui.components.CompactSearchBar
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.StatusPill
+import com.example.ui.components.collectUpdatedByOptions
+import com.example.ui.components.matchesUpdatedBy
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CobaltBlue
@@ -117,6 +123,7 @@ fun InventoryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
     var selectedLocation by remember { mutableStateOf("ALL") }
+    var updatedByFilter by remember(state.activeShop.id) { mutableStateOf("ALL") }
     // "ALL" | "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK"
     var stockFilter by remember(initialLowStockFilter) {
         mutableStateOf(if (initialLowStockFilter) "LOW_STOCK" else "ALL")
@@ -155,6 +162,13 @@ fun InventoryScreen(
             "OUT_OF_STOCK" to "Out of Stock ($outOfStockCount)"
         )
     }
+    val updatedByOptions = remember(state.products, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.products.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
     val stockFilterDisplayLabel = when (stockFilter) {
         "IN_STOCK" -> "In Stock"
         "LOW_STOCK" -> "Low"
@@ -165,16 +179,18 @@ fun InventoryScreen(
     val hasActiveFilters = searchQuery.isNotBlank() ||
         selectedLocation != "ALL" ||
         selectedCategory != "ALL" ||
-        stockFilter != "ALL"
+        stockFilter != "ALL" ||
+        updatedByFilter != "ALL"
 
-    val filteredProducts = remember(state.products, searchQuery, selectedCategory, selectedLocation, stockFilter) {
+    val filteredProducts = remember(state.products, searchQuery, selectedCategory, selectedLocation, stockFilter, updatedByFilter) {
         state.products.filter { p ->
             val matchSearch = searchQuery.isBlank() ||
                 p.name.contains(searchQuery, ignoreCase = true) ||
                 p.sku.contains(searchQuery, ignoreCase = true) ||
                 p.barcode.contains(searchQuery, ignoreCase = true) ||
                 p.brand.contains(searchQuery, ignoreCase = true) ||
-                p.categoryName.contains(searchQuery, ignoreCase = true)
+                p.categoryName.contains(searchQuery, ignoreCase = true) ||
+                p.lastUpdatedBy.contains(searchQuery, ignoreCase = true)
             val matchCat = selectedCategory == "ALL" || p.categoryName.equals(selectedCategory, ignoreCase = true)
             val matchLoc = selectedLocation == "ALL" ||
                 p.stockAt(selectedLocation) > 0L ||
@@ -186,33 +202,40 @@ fun InventoryScreen(
                 "OUT_OF_STOCK" -> effectiveQty <= 0L
                 else -> true
             }
-            matchSearch && matchCat && matchLoc && matchStatus
+            val matchUpdatedBy = matchesUpdatedBy(p.lastUpdatedBy, updatedByFilter)
+            matchSearch && matchCat && matchLoc && matchStatus && matchUpdatedBy
         }
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            SmallFloatingActionButton(
                 onClick = { editingProduct = null; showAddProduct = true },
-                icon = { Icon(Icons.Filled.Add, contentDescription = "Add Product") },
-                text = { Text("Add Product", fontWeight = FontWeight.SemiBold) },
+                shape = RoundedCornerShape(14.dp),
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = Color.White,
                 modifier = Modifier.testTag("add_product_fab")
-            )
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "Add Product",
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // 1. Compact Executive Inventory Banner
             item(key = "inv_banner") {
                 Card(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(16.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -220,9 +243,9 @@ fun InventoryScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -236,7 +259,7 @@ fun InventoryScreen(
                                     )
                                     Text(
                                         text = MoneyUtils.formatBdt(state.kpis.totalInventoryValuePaisa, lang),
-                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                        style = MaterialTheme.typography.titleLarge.copy(
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -262,13 +285,13 @@ fun InventoryScreen(
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Filled.WarningAmber,
                                                 contentDescription = "Filter Low Stock",
                                                 tint = if (stockFilter == "LOW_STOCK") Color(0xFF1E293B) else Color(0xFFFDE68A),
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = "$lowStockCount Low",
@@ -318,38 +341,23 @@ fun InventoryScreen(
                 }
             }
 
-            // 2. Single-line Search Input with Clear Button
-            item(key = "inv_search") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Search product, SKU, barcode...",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("inventory_search_input")
-                )
-            }
-
-            // 3. Compact 1-Line Filter Bar: Location • Category • Stock Status
-            item(key = "inv_filters_row") {
+            // 2. Single-Line Search + Location • Category • Status • Updated By Filters
+            item(key = "inv_search_and_filters_row") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    CompactSearchBar(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "Search product, SKU...",
+                        contentDescription = "Search products",
+                        testTag = "inventory_search_input",
+                        modifier = Modifier.width(165.dp)
+                    )
                     ReportFilterDropdown(
                         label = "Location",
                         selectedValue = if (selectedLocation == "ALL") "All" else selectedLocation,
@@ -360,7 +368,7 @@ fun InventoryScreen(
                         onSelect = { selectedLocation = it },
                         testTag = "loc_filter_all",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
                     )
                     ReportFilterDropdown(
                         label = "Category",
@@ -372,7 +380,7 @@ fun InventoryScreen(
                         onSelect = { selectedCategory = it },
                         testTag = "inv_category_filter",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
                     )
                     ReportFilterDropdown(
                         label = "Status",
@@ -384,7 +392,19 @@ fun InventoryScreen(
                         onSelect = { stockFilter = it },
                         testTag = "inv_status_filter",
                         compact = true,
-                        modifier = Modifier.weight(1f)
+                        inline = true
+                    )
+                    ReportFilterDropdown(
+                        label = "Updated By",
+                        selectedValue = if (updatedByFilter == "ALL") "All" else updatedByFilter,
+                        icon = Icons.Filled.Person,
+                        options = updatedByOptions,
+                        selectedKey = updatedByFilter,
+                        isActive = updatedByFilter != "ALL",
+                        onSelect = { updatedByFilter = it },
+                        testTag = "inv_updated_by_filter",
+                        compact = true,
+                        inline = true
                     )
                 }
             }
@@ -413,7 +433,7 @@ fun InventoryScreen(
                                 text = "${filteredProducts.size} of ${state.products.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -425,13 +445,14 @@ fun InventoryScreen(
                                     selectedLocation = "ALL"
                                     selectedCategory = "ALL"
                                     stockFilter = "ALL"
+                                    updatedByFilter = "ALL"
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("inv_reset_filters")
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp).testTag("inv_reset_filters")
                             ) {
-                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Reset", style = MaterialTheme.typography.labelMedium)
+                                Icon(Icons.Filled.RestartAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("Reset", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -685,13 +706,14 @@ fun InventoryScreen(
                                         }
                                     }
                                 }
+                                LastUpdatedByTag(prod.lastUpdatedBy)
                             }
                         }
                     }
                 }
             }
 
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(64.dp)) }
         }
     }
 
@@ -918,7 +940,7 @@ private fun ProductEditorDialog(
     var categoryName by remember { mutableStateOf(existing?.categoryName ?: categories.firstOrNull()?.second ?: "General") }
     val preservedBrand = existing?.brand ?: ""
     var unit by remember { mutableStateOf(existing?.unit ?: unitsOfMeasure.firstOrNull() ?: "Pcs") }
-    var location by remember { mutableStateOf(existing?.locationName ?: locations.firstOrNull() ?: "Main Store") }
+    var location by remember { mutableStateOf(existing?.locationName ?: locations.firstOrNull() ?: "Main Warehouse") }
     var buyPrice by remember { mutableStateOf(existing?.let { MoneyUtils.paisaToEditableBdt(it.purchasePricePaisa) } ?: "") }
     var sellPrice by remember { mutableStateOf(existing?.let { MoneyUtils.paisaToEditableBdt(it.salesPricePaisa) } ?: "") }
     var openingStock by remember { mutableStateOf(existing?.openingStock?.toString() ?: "0") }
@@ -1164,9 +1186,9 @@ private fun ProductLedgerDialog(
     }
     var mode by remember { mutableStateOf("IN") }
     var qtyText by remember { mutableStateOf("5") }
-    var fromLoc by remember(product.id) { mutableStateOf(product.locationName.ifBlank { allLocations.firstOrNull() ?: "Main Store" }) }
+    var fromLoc by remember(product.id) { mutableStateOf(product.locationName.ifBlank { allLocations.firstOrNull() ?: "Main Warehouse" }) }
     var targetLoc by remember(product.id) {
-        mutableStateOf(allLocations.firstOrNull { it != product.locationName } ?: allLocations.firstOrNull() ?: "Main Store")
+        mutableStateOf(allLocations.firstOrNull { it != product.locationName } ?: allLocations.firstOrNull() ?: "Main Warehouse")
     }
     var note by remember { mutableStateOf("") }
 
@@ -1282,6 +1304,7 @@ private fun ProductLedgerDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                LastUpdatedByTag(mov.lastUpdatedBy)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 val prefix = if (mov.quantityDelta > 0) "+" else ""
@@ -1310,21 +1333,21 @@ private fun InventoryBannerToolChip(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(9.dp),
         color = Color.White.copy(alpha = 0.16f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
         modifier = Modifier.testTag(testTag)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = Color.White,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(13.dp)
             )
             Text(
                 text = label,

@@ -17,6 +17,16 @@ object MoneyUtils {
     val DHAKA_TZ: TimeZone = TimeZone.getTimeZone("Asia/Dhaka")
     private val HUNDRED = BigDecimal(100)
     private val TEN_THOUSAND = BigDecimal(10000)
+    private val LAKH_DIVISOR = BigDecimal(10_000_000L)
+    private val THOUSAND_DIVISOR = BigDecimal(100_000L)
+
+    private val dateFormatCache = object : ThreadLocal<HashMap<String, SimpleDateFormat>>() {
+        override fun initialValue(): HashMap<String, SimpleDateFormat> = HashMap(8)
+    }
+
+    private val calendarCache = object : ThreadLocal<Calendar>() {
+        override fun initialValue(): Calendar = Calendar.getInstance(DHAKA_TZ)
+    }
 
     fun bdtToPaisa(input: String): Long {
         val cleaned = input.trim().replace(",", "").replace("৳", "")
@@ -58,66 +68,73 @@ object MoneyUtils {
         val negative = paisa < 0L
         val absPaisa = kotlin.math.abs(paisa)
         val formatted = if (compact && absPaisa >= 10_000_000L) {
-            val lakh = BigDecimal(absPaisa).divide(BigDecimal(10_000_000L), 2, RoundingMode.HALF_UP)
+            val lakh = BigDecimal(absPaisa).divide(LAKH_DIVISOR, 2, RoundingMode.HALF_UP)
             "${lakh.toPlainString()}L"
         } else if (compact && absPaisa >= 100_000L) {
-            val k = BigDecimal(absPaisa).divide(BigDecimal(100_000L), 1, RoundingMode.HALF_UP)
+            val k = BigDecimal(absPaisa).divide(THOUSAND_DIVISOR, 1, RoundingMode.HALF_UP)
             "${k.toPlainString()}k"
         } else {
             val whole = absPaisa / 100L
-            val fraction = absPaisa % 100L
+            val fraction = (absPaisa % 100L).toInt()
             val groupedWhole = formatSouthAsianGrouping(whole)
-            if (compact && fraction == 0L) {
+            if (compact && fraction == 0) {
                 groupedWhole
             } else {
-                "$groupedWhole.${fraction.toString().padStart(2, '0')}"
+                StringBuilder(groupedWhole.length + 3)
+                    .append(groupedWhole)
+                    .append('.')
+                    .append(('0'.code + fraction / 10).toChar())
+                    .append(('0'.code + fraction % 10).toChar())
+                    .toString()
             }
         }
-        val sign = if (negative) "-" else ""
-        val prefix = if (includeSymbol) "৳" else ""
-        val raw = "$sign$prefix$formatted"
+        val sb = StringBuilder(formatted.length + 2)
+        if (negative) sb.append('-')
+        if (includeSymbol) sb.append('৳')
+        sb.append(formatted)
+        val raw = sb.toString()
         return if (language == AppLanguage.BN) toBanglaDigits(raw) else raw
     }
 
     private fun formatSouthAsianGrouping(value: Long): String {
         val s = value.toString()
-        if (s.length <= 3) return s
-        val lastThree = s.takeLast(3)
-        var rest = s.dropLast(3)
-        val parts = mutableListOf<String>()
-        while (rest.length > 2) {
-            parts.add(0, rest.takeLast(2))
-            rest = rest.dropLast(2)
+        val len = s.length
+        if (len <= 3) return s
+        val prefixLen = len - 3
+        val commaCount = 1 + (prefixLen - 1) / 2
+        val sb = StringBuilder(len + commaCount)
+        var i = 0
+        if (prefixLen % 2 == 1) {
+            sb.append(s[0])
+            i = 1
+            if (i < prefixLen) sb.append(',')
         }
-        if (rest.isNotEmpty()) parts.add(0, rest)
-        return parts.joinToString(",") + "," + lastThree
+        while (i < prefixLen) {
+            sb.append(s[i]).append(s[i + 1])
+            i += 2
+            if (i < prefixLen) sb.append(',')
+        }
+        sb.append(',')
+        sb.append(s, prefixLen, len)
+        return sb.toString()
     }
 
     fun toBanglaDigits(input: String): String {
         val sb = StringBuilder(input.length)
-        for (ch in input) {
+        for (i in 0 until input.length) {
+            val ch = input[i]
             sb.append(
-                when (ch) {
-                    '0' -> '০'
-                    '1' -> '১'
-                    '2' -> '২'
-                    '3' -> '৩'
-                    '4' -> '৪'
-                    '5' -> '৫'
-                    '6' -> '৬'
-                    '7' -> '৭'
-                    '8' -> '৮'
-                    '9' -> '৯'
-                    else -> ch
-                }
+                if (ch in '0'..'9') ('০'.code + (ch - '0')).toChar() else ch
             )
         }
         return sb.toString()
     }
 
     fun formatDate(epochMs: Long, pattern: String = "dd MMM yyyy"): String {
-        val sdf = SimpleDateFormat(pattern, Locale.US)
-        sdf.timeZone = DHAKA_TZ
+        val map = dateFormatCache.get()!!
+        val sdf = map.getOrPut(pattern) {
+            SimpleDateFormat(pattern, Locale.US).apply { timeZone = DHAKA_TZ }
+        }
         return sdf.format(Date(epochMs))
     }
 
@@ -129,53 +146,61 @@ object MoneyUtils {
         customStartMs: Long = nowMs - 7L * 86_400_000L,
         customEndMs: Long = nowMs
     ): Pair<Long, Long> {
-        val cal = Calendar.getInstance(DHAKA_TZ).apply { timeInMillis = nowMs }
-        fun startOfDay(c: Calendar): Long {
-            val copy = c.clone() as Calendar
-            copy.set(Calendar.HOUR_OF_DAY, 0)
-            copy.set(Calendar.MINUTE, 0)
-            copy.set(Calendar.SECOND, 0)
-            copy.set(Calendar.MILLISECOND, 0)
-            return copy.timeInMillis
+        if (period == DashboardPeriod.CUSTOM) {
+            return minOf(customStartMs, customEndMs) to maxOf(customStartMs, customEndMs)
+        }
+        val cal = calendarCache.get()!!
+        cal.timeInMillis = nowMs
+
+        fun setStartOfDay(c: Calendar): Long {
+            c.set(Calendar.HOUR_OF_DAY, 0)
+            c.set(Calendar.MINUTE, 0)
+            c.set(Calendar.SECOND, 0)
+            c.set(Calendar.MILLISECOND, 0)
+            return c.timeInMillis
         }
 
-        fun endOfDay(c: Calendar): Long {
-            val copy = c.clone() as Calendar
-            copy.set(Calendar.HOUR_OF_DAY, 23)
-            copy.set(Calendar.MINUTE, 59)
-            copy.set(Calendar.SECOND, 59)
-            copy.set(Calendar.MILLISECOND, 999)
-            return copy.timeInMillis
+        fun setEndOfDay(c: Calendar): Long {
+            c.set(Calendar.HOUR_OF_DAY, 23)
+            c.set(Calendar.MINUTE, 59)
+            c.set(Calendar.SECOND, 59)
+            c.set(Calendar.MILLISECOND, 999)
+            return c.timeInMillis
         }
 
         return when (period) {
-            DashboardPeriod.TODAY -> startOfDay(cal) to endOfDay(cal)
+            DashboardPeriod.TODAY -> {
+                val start = setStartOfDay(cal)
+                val end = setEndOfDay(cal)
+                start to end
+            }
             DashboardPeriod.YESTERDAY -> {
                 cal.add(Calendar.DAY_OF_YEAR, -1)
-                startOfDay(cal) to endOfDay(cal)
+                val start = setStartOfDay(cal)
+                val end = setEndOfDay(cal)
+                start to end
             }
             DashboardPeriod.LAST_7_DAYS -> {
-                val end = endOfDay(cal)
+                val end = setEndOfDay(cal)
                 cal.add(Calendar.DAY_OF_YEAR, -6)
-                startOfDay(cal) to end
+                val start = setStartOfDay(cal)
+                start to end
             }
             DashboardPeriod.THIS_MONTH -> {
-                val end = endOfDay(cal)
+                val end = setEndOfDay(cal)
                 cal.set(Calendar.DAY_OF_MONTH, 1)
-                startOfDay(cal) to end
+                val start = setStartOfDay(cal)
+                start to end
             }
             DashboardPeriod.LAST_MONTH -> {
                 cal.set(Calendar.DAY_OF_MONTH, 1)
                 cal.add(Calendar.DAY_OF_MONTH, -1)
-                val end = endOfDay(cal)
+                val end = setEndOfDay(cal)
                 cal.set(Calendar.DAY_OF_MONTH, 1)
-                startOfDay(cal) to end
+                val start = setStartOfDay(cal)
+                start to end
             }
-            DashboardPeriod.CUSTOM -> {
-                val s = minOf(customStartMs, customEndMs)
-                val e = maxOf(customStartMs, customEndMs)
-                s to e
-            }
+            DashboardPeriod.CUSTOM -> minOf(customStartMs, customEndMs) to maxOf(customStartMs, customEndMs)
         }
     }
 }

@@ -269,16 +269,16 @@ class ErpBusinessLogicTest {
         val sandbox = com.example.data.demo.DemoErpSandbox()
 
         // Add custom ASSET ledger account
-        assertTrue(sandbox.addLedgerAccount("1035", "Rocket Wallet", AccountType.ASSET, "MFS").isSuccess)
+        assertTrue(sandbox.addLedgerAccount("1035", "CellFin Wallet", AccountType.ASSET, "MFS").isSuccess)
         // Duplicate code rejected
         assertTrue(sandbox.addLedgerAccount("1035", "Duplicate", AccountType.ASSET, "MFS").isFailure)
 
         // Add custom payment method linked to 1035
-        assertTrue(sandbox.addPaymentMethod("Rocket", "ROCKET", "1035").isSuccess)
+        assertTrue(sandbox.addPaymentMethod("CellFin", "CELLFIN", "1035").isSuccess)
         val snapAfterPm = sandbox.snapshot(com.example.ui.state.ErpUiState())
-        assertTrue(snapAfterPm.activeShop.effectivePaymentMethods().any { it.code == "ROCKET" && it.accountCode == "1035" })
+        assertTrue(snapAfterPm.activeShop.effectivePaymentMethods().any { it.code == "CELLFIN" && it.accountCode == "1035" })
 
-        // Complete POS sale using ROCKET custom payment method
+        // Complete POS sale using CELLFIN custom payment method
         val prod = snapAfterPm.products.first()
         val saleRes = sandbox.createSale(
             saleMode = "POS",
@@ -289,18 +289,18 @@ class ErpBusinessLogicTest {
             cashPaidPaisa = 0L,
             bankPaidPaisa = 0L,
             mfsPaidPaisa = 0L,
-            note = "Rocket sale",
+            note = "CellFin sale",
             locationName = "Main Store",
-            customPayments = listOf("ROCKET" to prod.salesPricePaisa)
+            customPayments = listOf("CELLFIN" to prod.salesPricePaisa)
         )
         assertTrue(saleRes.isSuccess)
 
         val snapAfterSale = sandbox.snapshot(com.example.ui.state.ErpUiState())
-        val rocketAcct = snapAfterSale.accounts.first { it.code == "1035" }
-        assertEquals(prod.salesPricePaisa, rocketAcct.balancePaisa)
+        val cellfinAcct = snapAfterSale.accounts.first { it.code == "1035" }
+        assertEquals(prod.salesPricePaisa, cellfinAcct.balancePaisa)
 
         // Cannot delete custom account while balance != 0
-        assertTrue(sandbox.deleteLedgerAccount(rocketAcct.id).isFailure)
+        assertTrue(sandbox.deleteLedgerAccount(cellfinAcct.id).isFailure)
         // Cannot delete system account
         val cashAcct = snapAfterSale.accounts.first { it.code == ChartOfAccountsDefaults.CASH }
         assertTrue(sandbox.deleteLedgerAccount(cashAcct.id).isFailure)
@@ -310,9 +310,14 @@ class ErpBusinessLogicTest {
         val tempAcct = sandbox.snapshot(com.example.ui.state.ErpUiState()).accounts.first { it.code == "5099" }
         assertTrue(sandbox.deleteLedgerAccount(tempAcct.id).isSuccess)
 
-        // Remove custom payment method
-        assertTrue(sandbox.removePaymentMethod("ROCKET").isSuccess)
-        assertFalse(sandbox.snapshot(com.example.ui.state.ErpUiState()).activeShop.effectivePaymentMethods().any { it.code == "ROCKET" })
+        // Used custom payment method cannot be removed once referenced in a sale
+        assertTrue(sandbox.removePaymentMethod("CELLFIN").isFailure)
+        assertTrue(sandbox.snapshot(com.example.ui.state.ErpUiState()).activeShop.effectivePaymentMethods().any { it.code == "CELLFIN" })
+
+        // Unused custom payment method can be added and removed cleanly
+        assertTrue(sandbox.addPaymentMethod("Upay", "UPAY", "1035").isSuccess)
+        assertTrue(sandbox.removePaymentMethod("UPAY").isSuccess)
+        assertFalse(sandbox.snapshot(com.example.ui.state.ErpUiState()).activeShop.effectivePaymentMethods().any { it.code == "UPAY" })
     }
 
     @Test
@@ -396,9 +401,14 @@ class ErpBusinessLogicTest {
         assertEquals(10L, afterReceive.stockAt("Warehouse A"))
         assertEquals(28L, afterReceive.currentStock)
 
-        // Remove UoM
-        assertTrue(sandbox.removeUnitOfMeasure("Tin").isSuccess)
-        assertFalse("Tin" in sandbox.snapshot(com.example.ui.state.ErpUiState()).activeShop.effectiveUnits())
+        // Used UoM cannot be removed while a product uses it
+        assertTrue(sandbox.removeUnitOfMeasure("Tin").isFailure)
+        assertTrue("Tin" in sandbox.snapshot(com.example.ui.state.ErpUiState()).activeShop.effectiveUnits())
+
+        // Unused UoM can be added and removed cleanly
+        assertTrue(sandbox.addUnitOfMeasure("Crate").isSuccess)
+        assertTrue(sandbox.removeUnitOfMeasure("Crate").isSuccess)
+        assertFalse("Crate" in sandbox.snapshot(com.example.ui.state.ErpUiState()).activeShop.effectiveUnits())
     }
 
     @Test
@@ -1036,5 +1046,212 @@ class ErpBusinessLogicTest {
         assertTrue(sandbox.switchRole(UserRole.SALESPERSON, requireAdminSession = true).isFailure)
         assertEquals(UserRole.SHOP_MANAGER, sandbox.snapshot(com.example.ui.state.ErpUiState()).activeRole)
     }
+
+    @Test
+    fun `lastUpdatedBy stamps active user on every create and update and filters inventory reports accurately`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        sandbox.setActiveActorName("Nusrat Jahan")
+
+        // Create product as Nusrat Jahan
+        assertTrue(
+            sandbox.saveProduct(
+                existingId = null,
+                name = "Organic Honey 500g",
+                sku = "HNY-500",
+                barcode = "",
+                catId = "cat_groceries",
+                catName = "Groceries",
+                brand = "Sundarban",
+                unit = "Jar",
+                loc = "Main Store",
+                purchasePaisa = 40_000L,
+                salesPaisa = 55_000L,
+                openingStock = 12L,
+                minStock = 3L,
+                active = true
+            ).isSuccess
+        )
+        // Create contact, expense, and manual journal as Nusrat Jahan
+        assertTrue(sandbox.saveContact(null, "CUSTOMER", "Kamal Traders", "01711000011", "", "Dhaka", 500_000L, 0L).isSuccess)
+        assertTrue(sandbox.createExpense("Utilities", "Office Wi-Fi", 15_000L, "CASH", "WIFI-1", true).isSuccess)
+        assertTrue(sandbox.postManualJournal(ChartOfAccountsDefaults.CASH, ChartOfAccountsDefaults.EQUITY, 20_000L, "Owner cash injection").isSuccess)
+
+        val snap1 = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val honey = snap1.products.first { it.sku == "HNY-500" }
+        assertEquals("Nusrat Jahan", honey.lastUpdatedBy)
+        assertEquals("Nusrat Jahan", snap1.contacts.first { it.name == "Kamal Traders" }.lastUpdatedBy)
+        assertEquals("Nusrat Jahan", snap1.expenses.first { it.description == "Office Wi-Fi" }.lastUpdatedBy)
+        assertEquals("Nusrat Jahan", snap1.journalEntries.first { it.description == "Owner cash injection" }.lastUpdatedBy)
+
+        // Stock & Movement reports filtered by updatedByFilter = "Nusrat Jahan" isolate her records
+        val nusratStock = com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+            products = snap1.products,
+            updatedByFilter = "Nusrat Jahan"
+        )
+        assertTrue(nusratStock.rows.any { it.product.id == honey.id })
+        assertTrue(nusratStock.rows.all { it.product.lastUpdatedBy == "Nusrat Jahan" })
+
+        val nusratMovements = com.example.domain.InventoryReportEngine.buildMovementReport(
+            movements = snap1.stockMovements,
+            products = snap1.products,
+            updatedByFilter = "Nusrat Jahan"
+        )
+        assertTrue(nusratMovements.rows.any { it.movement.productId == honey.id })
+        assertTrue(nusratMovements.rows.all { it.movement.lastUpdatedBy == "Nusrat Jahan" })
+
+        // Switch actor to Tanvir Ahmed and edit product + create a sale -> lastUpdatedBy updates to Tanvir Ahmed
+        sandbox.setActiveActorName("Tanvir Ahmed")
+        assertTrue(
+            sandbox.saveProduct(
+                existingId = honey.id,
+                name = "Organic Honey 500g Premium",
+                sku = "HNY-500",
+                barcode = "",
+                catId = "cat_groceries",
+                catName = "Groceries",
+                brand = "Sundarban",
+                unit = "Jar",
+                loc = "Main Store",
+                purchasePaisa = 40_000L,
+                salesPaisa = 60_000L,
+                openingStock = 12L,
+                minStock = 3L,
+                active = true
+            ).isSuccess
+        )
+        val invNo = sandbox.createSale(
+            saleMode = "POS",
+            customerId = "walkin",
+            customerName = "Walk-in",
+            lines = listOf(com.example.data.remote.ErpTradeRepository.CartLineInput(honey.id, "Organic Honey 500g Premium", 2L, 60_000L)),
+            applyVat = false,
+            cashPaidPaisa = 120_000L,
+            bankPaidPaisa = 0L,
+            mfsPaidPaisa = 0L,
+            note = "Counter sale",
+            locationName = "Main Store"
+        ).getOrThrow()
+
+        val snap2 = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        assertEquals("Tanvir Ahmed", snap2.products.first { it.id == honey.id }.lastUpdatedBy)
+        assertEquals("Tanvir Ahmed", snap2.sales.first { it.invoiceNumber == invNo }.lastUpdatedBy)
+        assertTrue(
+            com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+                products = snap2.products,
+                updatedByFilter = "Tanvir Ahmed"
+            ).rows.any { it.product.id == honey.id }
+        )
+        assertFalse(
+            com.example.domain.InventoryReportEngine.buildCurrentStockReport(
+                products = snap2.products,
+                updatedByFilter = "Nusrat Jahan"
+            ).rows.any { it.product.id == honey.id }
+        )
+    }
+
+    @Test
+    fun `newly created shop starts completely fresh with zero transactions and 5 default payment methods`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        assertTrue(sandbox.createShop("Fresh Retail Store", "Mirpur, Dhaka", "01711223344").isSuccess)
+
+        val snap = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        assertEquals("Fresh Retail Store", snap.activeShop.shopName)
+        assertTrue(snap.products.isEmpty())
+        assertTrue(snap.categories.isEmpty())
+        assertTrue(snap.contacts.isEmpty())
+        assertTrue(snap.sales.isEmpty())
+        assertTrue(snap.purchases.isEmpty())
+        assertTrue(snap.payments.isEmpty())
+        assertTrue(snap.expenses.isEmpty())
+        assertTrue(snap.stockMovements.isEmpty())
+        assertTrue(snap.journalEntries.isEmpty())
+        assertTrue(snap.auditLogs.isEmpty())
+        assertTrue(snap.accounts.all { it.balancePaisa == 0L })
+
+        val methods = snap.activeShop.effectivePaymentMethods()
+        assertEquals(
+            listOf("Cash", "Bank", "Bkash", "Nagad", "Rocket"),
+            methods.map { it.label }
+        )
+        assertEquals(
+            listOf("1001", "1002", "1003", "1004", "1005"),
+            methods.map { it.accountCode }
+        )
+        // Legacy MFS code still resolves cleanly to Bkash (1003)
+        assertEquals("1003", snap.activeShop.resolvePaymentMethod("MFS").accountCode)
+
+        val st = com.example.domain.FinancialStatementEngine.computeAllTime(snap.accounts, snap.journalEntries)
+        assertEquals(0L, st.trialBalanceDebitPaisa)
+        assertEquals(0L, st.trialBalanceCreditPaisa)
+        assertEquals(0L, st.totalAssetsPaisa)
+        assertEquals(0L, st.totalLiabilitiesPaisa)
+        assertEquals(0L, st.totalEquityWithProfitPaisa)
+        assertEquals(0L, st.cashInflowPaisa)
+        assertEquals(0L, st.cashOutflowPaisa)
+        assertEquals(0L, st.closingCashPaisa)
+    }
+
+    @Test
+    fun `financial statement engine accurately reconciles custom accounts expenses transfers reversals and monthly statements`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        assertTrue(sandbox.createShop("Audit Test Shop", "Banani", "01700000000").isSuccess)
+
+        // 1. Capital injection into Nagad (1004)
+        assertTrue(sandbox.postManualJournal(ChartOfAccountsDefaults.NAGAD, ChartOfAccountsDefaults.EQUITY, 1_000_000L, "Capital in Nagad").isSuccess)
+
+        // 2. Internal fund transfer from Nagad (1004) -> Rocket (1005): MUST NOT inflate Cash Flow inflows/outflows!
+        assertTrue(sandbox.transferFunds("NAGAD", "ROCKET", 250_000L, "Move to Rocket").isSuccess)
+
+        // 3. Add custom Expense account & custom Revenue account and post entries
+        assertTrue(sandbox.addLedgerAccount("4050", "Service Commission", AccountType.REVENUE, "OTHER_REVENUE").isSuccess)
+        assertTrue(sandbox.addLedgerAccount("5250", "Delivery Rider Cost", AccountType.EXPENSE, "DELIVERY").isSuccess)
+        assertTrue(sandbox.postManualJournal(ChartOfAccountsDefaults.BKASH, "4050", 300_000L, "Commission via Bkash").isSuccess)
+        assertTrue(sandbox.postManualJournal("5250", ChartOfAccountsDefaults.ROCKET, 80_000L, "Rider payout via Rocket").isSuccess)
+
+        // 4. Create an expense paid via Nagad -> must appear in both All-Time and Monthly Cash Outflows!
+        assertTrue(sandbox.createExpense("Electricity", "DESCO Bill", 120_000L, "NAGAD", "REF-1", true).isSuccess)
+
+        // 5. Post a mistaken journal & reverse it -> must net to 0 in Trial Balance, P&L, AND Monthly Statements (no double-negative!)
+        assertTrue(sandbox.postManualJournal("5250", ChartOfAccountsDefaults.CASH, 50_000L, "Mistaken cash cost").isSuccess)
+        val mistakenJe = sandbox.snapshot(com.example.ui.state.ErpUiState()).journalEntries.first { it.description == "Mistaken cash cost" }
+        assertTrue(sandbox.reverseJournalEntry(mistakenJe).isSuccess)
+
+        val snap = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val allTime = com.example.domain.FinancialStatementEngine.computeAllTime(snap.accounts, snap.journalEntries)
+
+        // Trial Balance strictly equal
+        assertEquals(allTime.trialBalanceDebitPaisa, allTime.trialBalanceCreditPaisa)
+        // P&L includes custom revenue (300,000) and custom + operating expense (80,000 + 120,000 = 200,000), reversal nets to 0
+        assertEquals(300_000L, allTime.totalRevenuePaisa)
+        assertEquals(200_000L, allTime.totalOperatingExpensesPaisa)
+        assertEquals(100_000L, allTime.netProfitPaisa)
+        // Balance Sheet equation strictly holds: Assets == Liabilities + Owner's Equity + Net Profit
+        assertEquals(1_100_000L, allTime.totalAssetsPaisa)
+        assertEquals(1_100_000L, allTime.cashAndBankPaisa)
+        assertEquals(0L, allTime.totalLiabilitiesPaisa)
+        assertEquals(1_000_000L, allTime.ownerEquityPaisa)
+        assertEquals(1_100_000L, allTime.totalEquityWithProfitPaisa)
+        assertEquals(allTime.totalAssetsPaisa, allTime.totalLiabilitiesPaisa + allTime.totalEquityWithProfitPaisa)
+        // Cash Flow excludes internal transfer (250,000) and paired reversal (50,000), includes capital (1,000,000) + commission (300,000) inflow and rider (80,000) + electricity (120,000) outflow
+        assertEquals(1_300_000L, allTime.cashInflowPaisa)
+        assertEquals(200_000L, allTime.cashOutflowPaisa)
+        assertEquals(1_100_000L, allTime.netCashFlowPaisa)
+        assertEquals(1_100_000L, allTime.closingCashPaisa)
+        assertEquals(allTime.closingCashPaisa, allTime.openingCashPaisa + allTime.netCashFlowPaisa)
+
+        // Monthly statements for current month must match identically and NOT double-reverse!
+        val currentMonthKey = com.example.domain.InventoryReportEngine.monthKeyOf(snap.journalEntries.first().dateEpochMs)
+        val monthly = com.example.domain.FinancialStatementEngine.computeForMonth(snap.accounts, snap.journalEntries, currentMonthKey)
+        assertEquals(monthly.trialBalanceDebitPaisa, monthly.trialBalanceCreditPaisa)
+        assertEquals(300_000L, monthly.totalRevenuePaisa)
+        assertEquals(200_000L, monthly.totalOperatingExpensesPaisa)
+        assertEquals(100_000L, monthly.netProfitPaisa)
+        assertEquals(monthly.totalAssetsPaisa, monthly.totalLiabilitiesPaisa + monthly.totalEquityWithProfitPaisa)
+        assertEquals(1_300_000L, monthly.cashInflowPaisa)
+        assertEquals(200_000L, monthly.cashOutflowPaisa)
+        assertEquals(1_100_000L, monthly.closingCashPaisa)
+        assertEquals(monthly.closingCashPaisa, monthly.openingCashPaisa + monthly.netCashFlowPaisa)
+    }
 }
+
 

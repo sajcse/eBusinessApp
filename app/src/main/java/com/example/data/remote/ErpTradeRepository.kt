@@ -34,7 +34,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
     ): MutableMap<String, Long> {
         val raw = snap.get("locationStocks") as? Map<String, Any?>
         if (raw.isNullOrEmpty()) {
-            return mutableMapOf(fallbackLocation.ifBlank { "Main Store" } to fallbackStock)
+            return mutableMapOf(fallbackLocation.ifBlank { "Main Warehouse" } to fallbackStock)
         }
         val map = linkedMapOf<String, Long>()
         for ((k, v) in raw) {
@@ -64,6 +64,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     "shopId" to shopId,
                     "name" to name.trim(),
                     "description" to description.trim().take(200),
+                    "lastUpdatedBy" to base.currentActorName(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -111,7 +112,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     val acctCodes = setOf(ChartOfAccountsDefaults.INVENTORY, ChartOfAccountsDefaults.EQUITY)
                     val accts = base.readAccountsInTx(tx, uid, shopId, acctCodes)
 
-                    val safeLoc = locationName.trim().ifBlank { "Main Store" }.take(80)
+                    val safeLoc = locationName.trim().ifBlank { "Main Warehouse" }.take(80)
                     val safeOpen = maxOf(0L, openingStock)
                     val prodRef = base.shopSubCol(uid, shopId, "products").document(prodId)
                     tx.set(
@@ -134,6 +135,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             "currentStock" to safeOpen,
                             "status" to if (active) "ACTIVE" else "INACTIVE",
                             "locationStocks" to mapOf(safeLoc to safeOpen),
+                            "lastUpdatedBy" to base.currentActorName(),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -154,11 +156,12 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "unitCostPaisa" to purchasePricePaisa,
                                 "totalValuePaisa" to openingVal,
                                 "locationFrom" to "Opening",
-                                "locationTo" to locationName.ifBlank { "Main Store" },
+                                "locationTo" to locationName.ifBlank { "Main Warehouse" },
                                 "referenceType" to "OPENING",
                                 "referenceId" to prodId,
                                 "note" to "Opening stock on product creation",
                                 "dateEpochMs" to now,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -185,12 +188,12 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     base.writeAuditLogInTx(tx, uid, shopId, role, "CREATE_PRODUCT", "INVENTORY", prodId, "Created product ${name.trim()} ($sku)")
                 }.await()
             } else {
-                val safeLoc = locationName.trim().ifBlank { "Main Store" }.take(80)
+                val safeLoc = locationName.trim().ifBlank { "Main Warehouse" }.take(80)
                 val prodRef = base.shopSubCol(uid, shopId, "products").document(existingId)
                 base.db.runTransaction { tx ->
                     val snap = tx.get(prodRef)
                     val curStock = snap.getLong("currentStock") ?: 0L
-                    val prevLoc = snap.getString("locationName") ?: "Main Store"
+                    val prevLoc = snap.getString("locationName") ?: "Main Warehouse"
                     val locStocks = extractLocationStocks(snap, prevLoc, curStock)
                     if (locStocks.size <= 1 && prevLoc != safeLoc) {
                         locStocks.clear()
@@ -214,6 +217,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             "salesPricePaisa" to salesPricePaisa,
                             "minStock" to maxOf(0L, minStock),
                             "status" to if (active) "ACTIVE" else "INACTIVE",
+                            "lastUpdatedBy" to base.currentActorName(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -276,6 +280,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "currentStock" to res.newQuantity,
                                 "costPricePaisa" to res.newUnitCostPaisa,
                                 "locationStocks" to locStocks,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -296,6 +301,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "referenceId" to movId,
                                 "note" to note.ifBlank { "Manual stock-in at $destLoc" }.take(250),
                                 "dateEpochMs" to now,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -328,6 +334,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             mapOf(
                                 "currentStock" to res.newQuantity,
                                 "locationStocks" to locStocks,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -348,6 +355,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "referenceId" to movId,
                                 "note" to note.ifBlank { "Manual stock-out from $srcLoc" }.take(250),
                                 "dateEpochMs" to now,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -384,6 +392,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             mapOf(
                                 "locationName" to primaryLoc,
                                 "locationStocks" to locStocks,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -404,6 +413,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "referenceId" to movId,
                                 "note" to note.ifBlank { "Transferred $quantity from $srcLoc to $destLoc" }.take(250),
                                 "dateEpochMs" to now,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -448,7 +458,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
         bankPaidPaisa: Long,
         mfsPaidPaisa: Long,
         note: String,
-        locationName: String = shop.effectiveLocations().firstOrNull() ?: "Main Store",
+        locationName: String = shop.effectiveLocations().firstOrNull() ?: "Main Warehouse",
         customPayments: List<Pair<String, Long>> = emptyList(),
         referenceNumber: String = "",
         idempotencyKey: String = "sale_${UUID.randomUUID().toString().replace("-", "").take(14)}"
@@ -461,7 +471,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
             val now = System.currentTimeMillis()
             AccountingEngine.checkFiscalLock(now, shop.fiscalLockEpochMs)
 
-            val safeLoc = locationName.trim().ifBlank { "Main Store" }.take(80)
+            val safeLoc = locationName.trim().ifBlank { "Main Warehouse" }.take(80)
             val saleDocId = idempotencyKey.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
             val invoiceNo = "${shop.invoicePrefix}-${(now % 100000L).toString().padStart(5, '0')}"
 
@@ -516,7 +526,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         ?: throw IllegalStateException("Product ${input.productName} not found.")
                     val curStock = pSnap.getLong("currentStock") ?: 0L
                     val unitCost = pSnap.getLong("costPricePaisa") ?: 0L
-                    val curProdLoc = pSnap.getString("locationName") ?: "Main Store"
+                    val curProdLoc = pSnap.getString("locationName") ?: "Main Warehouse"
                     val locStocks = extractLocationStocks(pSnap, curProdLoc, curStock)
                     val lineSub = MoneyUtils.computeLineSubtotalPaisa(input.quantity, input.unitPricePaisa)
                     val safeDiscount = input.discountPaisa.coerceIn(0L, lineSub)
@@ -618,6 +628,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         "invoiced" to (saleMode == "POS"),
                         "idempotencyKey" to idempotencyKey,
                         "note" to note.trim().take(300),
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -634,6 +645,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             mapOf(
                                 "currentStock" to stockRes.newQuantity,
                                 "locationStocks" to updatedLocMap,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -655,6 +667,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "referenceId" to saleDocId,
                                 "note" to "POS $invoiceNo ($safeLoc)",
                                 "dateEpochMs" to now,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -667,6 +680,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             custSnap.reference,
                             mapOf(
                                 "currentDuePaisa" to (oldDue + duePaisa),
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -695,6 +709,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "dateEpochMs" to now,
                                 "note" to "POS Payment (${resolved.label}) for $invoiceNo",
                                 "idempotencyKey" to payId,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -783,7 +798,11 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         require(status == SaleStatus.DRAFT.name) { "Only Draft orders can be confirmed." }
                         tx.update(
                             saleRef,
-                            mapOf("status" to SaleStatus.CONFIRMED.name, "updatedAt" to FieldValue.serverTimestamp())
+                            mapOf(
+                                "status" to SaleStatus.CONFIRMED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
                     }
                     "CANCEL" -> {
@@ -792,7 +811,11 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         }
                         tx.update(
                             saleRef,
-                            mapOf("status" to SaleStatus.CANCELLED.name, "updatedAt" to FieldValue.serverTimestamp())
+                            mapOf(
+                                "status" to SaleStatus.CANCELLED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
                     }
                     "DELIVER", "DELIVER_PARTIAL" -> {
@@ -818,7 +841,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         for ((pid, pSnap) in prodSnaps) {
                             val curStock = pSnap.getLong("currentStock") ?: 0L
                             val unitCost = pSnap.getLong("costPricePaisa") ?: 0L
-                            val prodLoc = pSnap.getString("locationName") ?: "Main Store"
+                            val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
                             prodStockState[pid] = curStock to extractLocationStocks(pSnap, prodLoc, curStock)
                             prodMeta[pid] = unitCost to prodLoc
                         }
@@ -865,7 +888,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             if (deliverNow > 0L) {
                                 val state = prodStockState[pid]
                                     ?: throw IllegalStateException("Product $pname not found.")
-                                val (unitCost, prodLoc) = prodMeta[pid] ?: (lineUnitCost to "Main Store")
+                                val (unitCost, prodLoc) = prodMeta[pid] ?: (lineUnitCost to "Main Warehouse")
                                 val (curStock, locStocks) = state
                                 val loc = saleLoc ?: prodLoc
                                 val locAvail = locStocks[loc] ?: 0L
@@ -894,6 +917,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                         "referenceId" to saleId,
                                         "note" to "${if (allDelivered) "Delivery" else "Partial Delivery"} for $invoiceNo ($loc)",
                                         "dateEpochMs" to now,
+                                        "lastUpdatedBy" to base.currentActorName(),
                                         "createdAt" to FieldValue.serverTimestamp()
                                     )
                                 )
@@ -911,6 +935,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                     mapOf(
                                         "currentStock" to newQty,
                                         "locationStocks" to locStocks,
+                                        "lastUpdatedBy" to base.currentActorName(),
                                         "updatedAt" to FieldValue.serverTimestamp()
                                     )
                                 )
@@ -941,6 +966,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "status" to if (allDelivered) SaleStatus.DELIVERED.name else SaleStatus.PARTIAL_DELIVERED.name,
                                 "delivered" to allDelivered,
                                 "cogsPaisa" to (prevCogs + deliveryCogs),
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -979,7 +1005,11 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             val oldDue = custSnap.getLong("currentDuePaisa") ?: 0L
                             tx.update(
                                 custSnap.reference,
-                                mapOf("currentDuePaisa" to (oldDue + total), "updatedAt" to FieldValue.serverTimestamp())
+                                mapOf(
+                                    "currentDuePaisa" to (oldDue + total),
+                                    "lastUpdatedBy" to base.currentActorName(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
                         }
                         tx.update(
@@ -988,6 +1018,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "status" to SaleStatus.INVOICED.name,
                                 "invoiced" to true,
                                 "duePaisa" to total,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -1077,7 +1108,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     val pSnap = prodSnaps[pid] ?: return@forEachIndexed
                     val curStock = pSnap.getLong("currentStock") ?: 0L
                     val curCost = pSnap.getLong("costPricePaisa") ?: lineCost
-                    val prodLoc = pSnap.getString("locationName") ?: "Main Store"
+                    val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
                     val loc = saleLoc ?: prodLoc
                     val locStocks = extractLocationStocks(pSnap, prodLoc, curStock)
 
@@ -1089,6 +1120,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             "currentStock" to stockRes.newQuantity,
                             "costPricePaisa" to stockRes.newUnitCostPaisa,
                             "locationStocks" to locStocks,
+                            "lastUpdatedBy" to base.currentActorName(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -1109,6 +1141,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             "referenceId" to saleId,
                             "note" to "Sales return for $invoiceNo ($loc)",
                             "dateEpochMs" to now,
+                            "lastUpdatedBy" to base.currentActorName(),
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -1120,7 +1153,11 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     val oldDue = custSnap.getLong("currentDuePaisa") ?: 0L
                     tx.update(
                         custSnap.reference,
-                        mapOf("currentDuePaisa" to maxOf(0L, oldDue - due), "updatedAt" to FieldValue.serverTimestamp())
+                        mapOf(
+                            "currentDuePaisa" to maxOf(0L, oldDue - due),
+                            "lastUpdatedBy" to base.currentActorName(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
                 }
 
@@ -1162,6 +1199,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     mapOf(
                         "status" to SaleStatus.RETURNED.name,
                         "duePaisa" to 0L,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -1193,7 +1231,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
         lines: List<PurchaseLineInput>,
         applyVat: Boolean,
         note: String,
-        locationName: String = shop.effectiveLocations().firstOrNull() ?: "Main Store"
+        locationName: String = shop.effectiveLocations().firstOrNull() ?: "Main Warehouse"
     ): Result<String> {
         val path = "shops/${shop.id}/purchases"
         return try {
@@ -1202,7 +1240,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
             require(lines.isNotEmpty()) { "Add at least one item to the purchase order." }
             val uid = base.requireUserId()
             val now = System.currentTimeMillis()
-            val safeLoc = locationName.trim().ifBlank { "Main Store" }.take(80)
+            val safeLoc = locationName.trim().ifBlank { "Main Warehouse" }.take(80)
             val poId = "po_${UUID.randomUUID().toString().replace("-", "").take(12)}"
             val poNo = "PO-${(now % 100000L).toString().padStart(5, '0')}"
 
@@ -1241,6 +1279,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         "idempotencyKey" to poId,
                         "note" to note.trim().take(300),
                         "locationName" to safeLoc,
+                        "lastUpdatedBy" to base.currentActorName(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1296,13 +1335,27 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     "CONFIRM" -> {
                         require(status == PurchaseStatus.DRAFT.name) { "Only Draft POs can be confirmed." }
                         // Business rule: Confirming PO MUST NOT increase stock!
-                        tx.update(poRef, mapOf("status" to PurchaseStatus.CONFIRMED.name, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.update(
+                            poRef,
+                            mapOf(
+                                "status" to PurchaseStatus.CONFIRMED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
                     }
                     "CANCEL" -> {
                         require(status == PurchaseStatus.DRAFT.name || status == PurchaseStatus.CONFIRMED.name) {
                             "Cannot cancel after receiving goods."
                         }
-                        tx.update(poRef, mapOf("status" to PurchaseStatus.CANCELLED.name, "updatedAt" to FieldValue.serverTimestamp()))
+                        tx.update(
+                            poRef,
+                            mapOf(
+                                "status" to PurchaseStatus.CANCELLED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
                     }
                     "RECEIVE_PARTIAL", "RECEIVE_ALL" -> {
                         require(status == PurchaseStatus.CONFIRMED.name || status == PurchaseStatus.PARTIAL_RECEIVED.name) {
@@ -1325,7 +1378,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             if (pSnap.exists()) {
                                 val curStock = pSnap.getLong("currentStock") ?: 0L
                                 val curCost = pSnap.getLong("costPricePaisa") ?: 0L
-                                val prodLoc = pSnap.getString("locationName") ?: "Main Store"
+                                val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
                                 prodState[pid] = Triple(curStock, curCost, extractLocationStocks(pSnap, prodLoc, curStock))
                                 prodPrimaryLoc[pid] = prodLoc
                             }
@@ -1373,7 +1426,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 val state = prodState[pid]
                                 if (state != null) {
                                     val (curStock, curCost, locStocks) = state
-                                    val prodLoc = prodPrimaryLoc[pid] ?: "Main Store"
+                                    val prodLoc = prodPrimaryLoc[pid] ?: "Main Warehouse"
                                     val loc = poSnap.getString("locationName")?.takeIf { it.isNotBlank() } ?: prodLoc
                                     val wacRes = InventoryEngine.applyStockIn(curStock, curCost, receiveNow, unitPrice)
                                     locStocks[loc] = (locStocks[loc] ?: 0L) + receiveNow
@@ -1398,6 +1451,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                             "referenceId" to purchaseId,
                                             "note" to "${if (allFullyReceived) "Goods Receipt" else "Partial Receipt"} for $poNo ($loc)",
                                             "dateEpochMs" to now,
+                                            "lastUpdatedBy" to base.currentActorName(),
                                             "createdAt" to FieldValue.serverTimestamp()
                                         )
                                     )
@@ -1417,6 +1471,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                     "costPricePaisa" to newCost,
                                     "purchasePricePaisa" to newPurchasePrice,
                                     "locationStocks" to locStocks,
+                                    "lastUpdatedBy" to base.currentActorName(),
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             )
@@ -1443,6 +1498,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             mapOf(
                                 "lines" to updatedLines,
                                 "status" to if (allFullyReceived) PurchaseStatus.RECEIVED.name else PurchaseStatus.PARTIAL_RECEIVED.name,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -1475,7 +1531,11 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             val oldDue = vendSnap.getLong("currentDuePaisa") ?: 0L
                             tx.update(
                                 vendSnap.reference,
-                                mapOf("currentDuePaisa" to (oldDue + total), "updatedAt" to FieldValue.serverTimestamp())
+                                mapOf(
+                                    "currentDuePaisa" to (oldDue + total),
+                                    "lastUpdatedBy" to base.currentActorName(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
                         }
                         tx.update(
@@ -1484,6 +1544,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 "status" to PurchaseStatus.BILLED.name,
                                 "billed" to true,
                                 "duePaisa" to total,
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -1516,7 +1577,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             val pSnap = prodSnaps[pid] ?: return@forEachIndexed
                             val curStock = pSnap.getLong("currentStock") ?: 0L
                             val curCost = pSnap.getLong("costPricePaisa") ?: 0L
-                            val prodLoc = pSnap.getString("locationName") ?: "Main Store"
+                            val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
                             val loc = poLoc ?: prodLoc
                             val locStocks = extractLocationStocks(pSnap, prodLoc, curStock)
                             val outRes = InventoryEngine.applyStockOut(curStock, curCost, recQty, shop.allowNegativeStock, role, shop.rolePermissions)
@@ -1526,6 +1587,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 mapOf(
                                     "currentStock" to outRes.newQuantity,
                                     "locationStocks" to locStocks,
+                                    "lastUpdatedBy" to base.currentActorName(),
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             )
@@ -1546,6 +1608,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                     "referenceId" to purchaseId,
                                     "note" to "Purchase return for $poNo ($loc)",
                                     "dateEpochMs" to now,
+                                    "lastUpdatedBy" to base.currentActorName(),
                                     "createdAt" to FieldValue.serverTimestamp()
                                 )
                             )
@@ -1555,7 +1618,11 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             val oldDue = vendSnap.getLong("currentDuePaisa") ?: 0L
                             tx.update(
                                 vendSnap.reference,
-                                mapOf("currentDuePaisa" to maxOf(0L, oldDue - total), "updatedAt" to FieldValue.serverTimestamp())
+                                mapOf(
+                                    "currentDuePaisa" to maxOf(0L, oldDue - total),
+                                    "lastUpdatedBy" to base.currentActorName(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
                         }
                         val je = AccountingEngine.buildPurchaseReturnJournal(subtotal, vat, wasBilled = billed)
@@ -1571,7 +1638,12 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         )
                         tx.update(
                             poRef,
-                            mapOf("status" to PurchaseStatus.RETURNED.name, "duePaisa" to 0L, "updatedAt" to FieldValue.serverTimestamp())
+                            mapOf(
+                                "status" to PurchaseStatus.RETURNED.name,
+                                "duePaisa" to 0L,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
                     }
                 }
@@ -1648,6 +1720,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             custSnap.reference,
                             mapOf(
                                 "currentDuePaisa" to maxOf(0L, oldDue - duePaisa),
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )
@@ -1734,6 +1807,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             vendSnap.reference,
                             mapOf(
                                 "currentDuePaisa" to maxOf(0L, oldDue - duePaisa),
+                                "lastUpdatedBy" to base.currentActorName(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         )

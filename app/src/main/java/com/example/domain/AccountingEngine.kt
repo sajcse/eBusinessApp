@@ -85,7 +85,7 @@ object AccountingEngine {
                 lines.add(DraftJournalLine(ChartOfAccountsDefaults.BANK, "Bank Account", debitPaisa = bankPaidPaisa))
             }
             if (mfsPaidPaisa > 0L) {
-                lines.add(DraftJournalLine(ChartOfAccountsDefaults.MFS, "Mobile Banking (bKash / Nagad)", debitPaisa = mfsPaidPaisa))
+                lines.add(DraftJournalLine(ChartOfAccountsDefaults.MFS, accountNameForCode(ChartOfAccountsDefaults.MFS), debitPaisa = mfsPaidPaisa))
             }
         }
         if (duePaisa > 0L) {
@@ -245,6 +245,35 @@ object AccountingEngine {
                 DraftJournalLine(creditCode, accountNameForCode(creditCode), creditPaisa = amountPaisa)
             )
         )
+    }
+
+    /**
+     * Full, Partial, or Unpaid Expense booking:
+     * Debit Operating Expense (full amount),
+     * Credit Cash/Bank/MFS (paidPaisa, if > 0),
+     * Credit Accounts Payable (remaining duePaisa, if > 0).
+     */
+    fun buildPartialExpenseJournal(
+        totalAmountPaisa: Long,
+        paidPaisa: Long,
+        paymentAccountCode: String?,
+        paymentAccountLabel: String? = null
+    ): ValidatedJournal {
+        require(totalAmountPaisa > 0L) { "Expense amount must be positive." }
+        val clampedPaid = paidPaisa.coerceIn(0L, totalAmountPaisa)
+        val duePaisa = totalAmountPaisa - clampedPaid
+        val lines = mutableListOf(
+            DraftJournalLine(ChartOfAccountsDefaults.OPERATING_EXPENSE, "Operating Expenses", debitPaisa = totalAmountPaisa)
+        )
+        if (clampedPaid > 0L) {
+            val payCode = paymentAccountCode?.takeIf { it.isNotBlank() } ?: ChartOfAccountsDefaults.CASH
+            val payName = paymentAccountLabel?.takeIf { it.isNotBlank() } ?: accountNameForCode(payCode)
+            lines.add(DraftJournalLine(payCode, payName, creditPaisa = clampedPaid))
+        }
+        if (duePaisa > 0L) {
+            lines.add(DraftJournalLine(ChartOfAccountsDefaults.AP, accountNameForCode(ChartOfAccountsDefaults.AP), creditPaisa = duePaisa))
+        }
+        return validateBalanced(lines)
     }
 
     /**

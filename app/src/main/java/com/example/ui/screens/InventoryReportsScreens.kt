@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -72,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.remote.ExportManager
 import com.example.domain.AppLanguage
 import com.example.domain.CurrentStockReportResult
@@ -84,6 +86,8 @@ import com.example.domain.MovementFilterType
 import com.example.domain.MovementReportResult
 import com.example.domain.StockStatusFilter
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LastUpdatedByTag
+import com.example.ui.components.collectUpdatedByOptions
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CobaltBlue
@@ -110,6 +114,7 @@ fun InventoryMovementScreen(
     var locationFilter by remember { mutableStateOf("ALL") }
     var productIdFilter by remember { mutableStateOf("ALL") }
     var monthKeyFilter by remember { mutableStateOf("ALL") }
+    var updatedByFilter by remember(state.activeShop.id) { mutableStateOf("ALL") }
 
     val locations = remember(state.activeShop.locations, state.products, state.stockMovements) {
         InventoryReportEngine.collectAllLocations(state.activeShop.effectiveLocations(), state.products, state.stockMovements)
@@ -117,14 +122,15 @@ fun InventoryMovementScreen(
     val monthOptions = remember(state.stockMovements) {
         InventoryReportEngine.collectMonthOptions(state.stockMovements.map { it.dateEpochMs })
     }
-    val report = remember(state.stockMovements, state.products, movementTypeFilter, locationFilter, productIdFilter, monthKeyFilter) {
+    val report = remember(state.stockMovements, state.products, movementTypeFilter, locationFilter, productIdFilter, monthKeyFilter, updatedByFilter) {
         InventoryReportEngine.buildMovementReport(
             movements = state.stockMovements,
             products = state.products,
             typeFilter = movementTypeFilter,
             locationFilter = locationFilter,
             productIdFilter = productIdFilter,
-            monthKeyFilter = monthKeyFilter
+            monthKeyFilter = monthKeyFilter,
+            updatedByFilter = updatedByFilter
         )
     }
 
@@ -138,19 +144,6 @@ fun InventoryMovementScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "mov_standalone_month_filter") {
-                ReportFilterDropdown(
-                    label = "Month",
-                    selectedValue = InventoryReportEngine.formatMonthLabel(monthKeyFilter),
-                    icon = Icons.Filled.CalendarMonth,
-                    options = monthOptions,
-                    selectedKey = monthKeyFilter,
-                    isActive = monthKeyFilter != "ALL",
-                    onSelect = { monthKeyFilter = it },
-                    testTag = "movement_month_filter",
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
             inventoryMovementReportItems(
                 context = context,
                 state = state,
@@ -162,22 +155,34 @@ fun InventoryMovementScreen(
                 onLocationChange = { locationFilter = it },
                 productIdFilter = productIdFilter,
                 onProductChange = { productIdFilter = it },
+                monthOptions = monthOptions,
                 monthKeyFilter = monthKeyFilter,
-                onMonthReset = { monthKeyFilter = "ALL" }
+                onMonthChange = { monthKeyFilter = it },
+                onMonthReset = { monthKeyFilter = "ALL" },
+                updatedByFilter = updatedByFilter,
+                onUpdatedByChange = { updatedByFilter = it }
             )
             item { Spacer(Modifier.height(32.dp)) }
         }
     }
 }
 
+private val shortDateGroupFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+}
+
+private val shortTimeOnlyFormat = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("hh:mm a", Locale.getDefault())
+}
+
 private fun formatShortDateGroup(epochMs: Long): String {
     if (epochMs <= 0L) return "Undated"
-    return SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(epochMs))
+    return shortDateGroupFormat.get()!!.format(Date(epochMs))
 }
 
 private fun formatShortTimeOnly(epochMs: Long): String {
     if (epochMs <= 0L) return ""
-    return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(epochMs))
+    return shortTimeOnlyFormat.get()!!.format(Date(epochMs))
 }
 
 fun LazyListScope.inventoryMovementReportItems(
@@ -191,54 +196,78 @@ fun LazyListScope.inventoryMovementReportItems(
     onLocationChange: (String) -> Unit,
     productIdFilter: String,
     onProductChange: (String) -> Unit,
+    monthOptions: List<Pair<String, String>> = listOf("ALL" to "All Months"),
     monthKeyFilter: String = "ALL",
-    onMonthReset: () -> Unit = {}
+    onMonthChange: (String) -> Unit = {},
+    onMonthReset: () -> Unit = {},
+    updatedByFilter: String = "ALL",
+    onUpdatedByChange: (String) -> Unit = {}
 ) {
     val lang = state.language
+    val updatedByOptions = collectUpdatedByOptions(
+        recordValues = state.stockMovements.map { it.lastUpdatedBy },
+        staffNames = state.staff.map { it.name },
+        activeUserName = state.activeUserDisplayName
+    )
     val hasActiveFilters = movementTypeFilter != MovementFilterType.ALL ||
         locationFilter != "ALL" ||
         productIdFilter != "ALL" ||
-        monthKeyFilter != "ALL"
+        monthKeyFilter != "ALL" ||
+        updatedByFilter != "ALL"
 
     val selectedProductName = if (productIdFilter == "ALL") {
-        "All Products"
+        "All"
     } else {
         state.products.firstOrNull { it.id == productIdFilter }?.name ?: "Product"
     }
 
-    // Movement Type Filter Chips
-    item(key = "mov_type_chips") {
+    // All Inventory Movement Filters on ONE Single Horizontal Line
+    item(key = "mov_single_line_filters") {
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MovementFilterType.entries.forEach { type ->
-                FilterChip(
-                    selected = movementTypeFilter == type,
-                    onClick = { onMovementTypeChange(type) },
-                    label = { Text(type.label) },
-                    modifier = Modifier.testTag("movement_type_${type.name.lowercase()}")
-                )
-            }
-        }
-    }
-
-    // Location & Product Filter Dropdowns
-    item(key = "mov_dropdowns") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             ReportFilterDropdown(
+                label = "Month",
+                selectedValue = if (monthKeyFilter == "ALL") "All" else InventoryReportEngine.formatMonthLabel(monthKeyFilter),
+                icon = Icons.Filled.CalendarMonth,
+                options = monthOptions,
+                selectedKey = monthKeyFilter,
+                isActive = monthKeyFilter != "ALL",
+                onSelect = onMonthChange,
+                testTag = "movement_month_filter",
+                compact = true,
+                inline = true
+            )
+            ReportFilterDropdown(
+                label = "Type",
+                selectedValue = movementTypeFilter.label,
+                icon = Icons.Filled.SwapHoriz,
+                options = MovementFilterType.entries.map { it.name to it.label },
+                selectedKey = movementTypeFilter.name,
+                isActive = movementTypeFilter != MovementFilterType.ALL,
+                onSelect = { key ->
+                    val chosen = MovementFilterType.entries.firstOrNull { it.name == key } ?: MovementFilterType.ALL
+                    onMovementTypeChange(chosen)
+                },
+                testTag = "movement_type_filter",
+                compact = true,
+                inline = true
+            )
+            ReportFilterDropdown(
                 label = "Location",
-                selectedValue = if (locationFilter == "ALL") "All Locations" else locationFilter,
+                selectedValue = if (locationFilter == "ALL") "All" else locationFilter,
                 icon = Icons.Filled.LocationOn,
                 options = listOf("ALL" to "All Locations") + locations.map { it to it },
                 selectedKey = locationFilter,
                 isActive = locationFilter != "ALL",
                 onSelect = onLocationChange,
                 testTag = "movement_location_filter",
-                modifier = Modifier.weight(1f)
+                compact = true,
+                inline = true
             )
             ReportFilterDropdown(
                 label = "Product",
@@ -249,7 +278,20 @@ fun LazyListScope.inventoryMovementReportItems(
                 isActive = productIdFilter != "ALL",
                 onSelect = onProductChange,
                 testTag = "movement_product_filter",
-                modifier = Modifier.weight(1f)
+                compact = true,
+                inline = true
+            )
+            ReportFilterDropdown(
+                label = "Updated By",
+                selectedValue = if (updatedByFilter == "ALL") "All" else updatedByFilter,
+                icon = Icons.Filled.Person,
+                options = updatedByOptions,
+                selectedKey = updatedByFilter,
+                isActive = updatedByFilter != "ALL",
+                onSelect = onUpdatedByChange,
+                testTag = "movement_updated_by_filter",
+                compact = true,
+                inline = true
             )
         }
     }
@@ -268,7 +310,7 @@ fun LazyListScope.inventoryMovementReportItems(
 
     // Export PDF & CSV + Reset Filters Row
     item(key = "mov_export_actions") {
-        val headers = listOf("Date", "Product", "Type", "From -> To", "Qty", "Unit Cost", "Total Cost", "Ref / Note")
+        val headers = listOf("Date", "Product", "Type", "From -> To", "Qty", "Unit Cost", "Total Cost", "Updated By", "Ref / Note")
         val tableRows = report.rows.map { item ->
             val sign = when {
                 item.isTransfer -> ""
@@ -283,6 +325,7 @@ fun LazyListScope.inventoryMovementReportItems(
                 "$sign${item.absUnits} ${item.unit}",
                 MoneyUtils.formatBdt(item.movement.unitCostPaisa, lang, false),
                 MoneyUtils.formatBdt(item.effectiveTotalCostPaisa, lang, false),
+                item.movement.lastUpdatedBy.ifBlank { "—" },
                 item.movement.note.ifBlank { item.movement.referenceType }
             )
         }
@@ -291,6 +334,7 @@ fun LazyListScope.inventoryMovementReportItems(
             add("Type: ${movementTypeFilter.label}")
             add("Location: ${if (locationFilter == "ALL") "All Locations" else locationFilter}")
             add("Product: $selectedProductName")
+            if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
         }.joinToString(" • ")
 
         Row(
@@ -314,7 +358,7 @@ fun LazyListScope.inventoryMovementReportItems(
                             "Transfers" to "${report.totalTransferUnits}",
                             "Total Cost" to MoneyUtils.formatBdt(report.totalCostValuePaisa, lang)
                         ),
-                        columnWeights = listOf(1.1f, 1.7f, 1.0f, 1.7f, 0.8f, 0.9f, 1.0f, 1.4f),
+                        columnWeights = listOf(1.0f, 1.6f, 0.9f, 1.6f, 0.7f, 0.8f, 0.9f, 1.0f, 1.3f),
                         landscape = true
                     ).onFailure { err ->
                         Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
@@ -348,6 +392,7 @@ fun LazyListScope.inventoryMovementReportItems(
                         onMovementTypeChange(MovementFilterType.ALL)
                         onLocationChange("ALL")
                         onProductChange("ALL")
+                        onUpdatedByChange("ALL")
                         onMonthReset()
                     },
                     modifier = Modifier.size(44.dp).testTag("movement_reset_filters")
@@ -603,6 +648,7 @@ private fun MovementListItemCard(
                         }
                     }
                 }
+                LastUpdatedByTag(item.movement.lastUpdatedBy)
 
                 // Expandable full audit details on tap
                 AnimatedVisibility(visible = expanded) {
@@ -646,32 +692,57 @@ fun LazyListScope.currentStockReportItems(
     onProductChange: (String) -> Unit,
     statusFilter: StockStatusFilter,
     onStatusChange: (StockStatusFilter) -> Unit,
+    monthOptions: List<Pair<String, String>> = listOf("ALL" to "All Months"),
     monthKeyFilter: String = "ALL",
-    onMonthReset: () -> Unit = {}
+    onMonthChange: (String) -> Unit = {},
+    onMonthReset: () -> Unit = {},
+    updatedByFilter: String = "ALL",
+    onUpdatedByChange: (String) -> Unit = {}
 ) {
     val lang = state.language
+    val updatedByOptions = collectUpdatedByOptions(
+        recordValues = state.products.map { it.lastUpdatedBy },
+        staffNames = state.staff.map { it.name },
+        activeUserName = state.activeUserDisplayName
+    )
     val hasActiveFilters = locationFilter != "ALL" ||
         categoryFilter != "ALL" ||
         productIdFilter != "ALL" ||
         statusFilter != StockStatusFilter.ALL ||
-        monthKeyFilter != "ALL"
+        monthKeyFilter != "ALL" ||
+        updatedByFilter != "ALL"
 
     val productsForDropdown = state.products
         .filter { categoryFilter == "ALL" || it.categoryName.equals(categoryFilter, ignoreCase = true) }
         .sortedBy { it.name.lowercase() }
 
     val selectedProductName = if (productIdFilter == "ALL") {
-        "All Products"
+        "All"
     } else {
         state.products.firstOrNull { it.id == productIdFilter }?.name ?: "Product"
     }
 
-    // Location, Category & Product Dropdowns in a single line
-    item(key = "stock_filters_row") {
+    // All Stock Report Filters on ONE Single Horizontal Line
+    item(key = "stock_single_line_filters") {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            ReportFilterDropdown(
+                label = "Month",
+                selectedValue = if (monthKeyFilter == "ALL") "All" else InventoryReportEngine.formatMonthLabel(monthKeyFilter),
+                icon = Icons.Filled.CalendarMonth,
+                options = monthOptions,
+                selectedKey = monthKeyFilter,
+                isActive = monthKeyFilter != "ALL",
+                onSelect = onMonthChange,
+                testTag = "stock_month_filter",
+                compact = true,
+                inline = true
+            )
             ReportFilterDropdown(
                 label = "Location",
                 selectedValue = if (locationFilter == "ALL") "All" else locationFilter,
@@ -682,7 +753,7 @@ fun LazyListScope.currentStockReportItems(
                 onSelect = onLocationChange,
                 testTag = "stock_location_filter",
                 compact = true,
-                modifier = Modifier.weight(1f)
+                inline = true
             )
             ReportFilterDropdown(
                 label = "Category",
@@ -702,11 +773,11 @@ fun LazyListScope.currentStockReportItems(
                 },
                 testTag = "stock_category_filter",
                 compact = true,
-                modifier = Modifier.weight(1f)
+                inline = true
             )
             ReportFilterDropdown(
                 label = "Product",
-                selectedValue = if (productIdFilter == "ALL") "All" else selectedProductName,
+                selectedValue = selectedProductName,
                 icon = Icons.Filled.Inventory2,
                 options = listOf("ALL" to "All Products") + productsForDropdown.map { it.id to "${it.name} (${it.sku})" },
                 selectedKey = productIdFilter,
@@ -714,25 +785,35 @@ fun LazyListScope.currentStockReportItems(
                 onSelect = onProductChange,
                 testTag = "stock_product_filter",
                 compact = true,
-                modifier = Modifier.weight(1f)
+                inline = true
             )
-        }
-    }
-
-    // Stock Status Filter Chips
-    item(key = "stock_status_chips") {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StockStatusFilter.entries.forEach { sf ->
-                FilterChip(
-                    selected = statusFilter == sf,
-                    onClick = { onStatusChange(sf) },
-                    label = { Text(sf.label) },
-                    modifier = Modifier.testTag("stock_status_${sf.name.lowercase()}")
-                )
-            }
+            ReportFilterDropdown(
+                label = "Status",
+                selectedValue = statusFilter.label,
+                icon = Icons.Filled.Check,
+                options = StockStatusFilter.entries.map { it.name to it.label },
+                selectedKey = statusFilter.name,
+                isActive = statusFilter != StockStatusFilter.ALL,
+                onSelect = { key ->
+                    val chosen = StockStatusFilter.entries.firstOrNull { it.name == key } ?: StockStatusFilter.ALL
+                    onStatusChange(chosen)
+                },
+                testTag = "stock_status_filter",
+                compact = true,
+                inline = true
+            )
+            ReportFilterDropdown(
+                label = "Updated By",
+                selectedValue = if (updatedByFilter == "ALL") "All" else updatedByFilter,
+                icon = Icons.Filled.Person,
+                options = updatedByOptions,
+                selectedKey = updatedByFilter,
+                isActive = updatedByFilter != "ALL",
+                onSelect = onUpdatedByChange,
+                testTag = "stock_updated_by_filter",
+                compact = true,
+                inline = true
+            )
         }
     }
 
@@ -754,7 +835,7 @@ fun LazyListScope.currentStockReportItems(
 
     // Export PDF & CSV + Reset Row
     item(key = "stock_export_actions") {
-        val headers = listOf("SKU", "Product", "Category", "Location", "Stock", "Unit Cost", "Sell Price", "Stock Value", "Status")
+        val headers = listOf("SKU", "Product", "Category", "Location", "Stock", "Unit Cost", "Sell Price", "Stock Value", "Status", "Updated By")
         val tableRows = report.rows.map { row ->
             listOf(
                 row.product.sku,
@@ -765,7 +846,8 @@ fun LazyListScope.currentStockReportItems(
                 MoneyUtils.formatBdt(row.unitCostPaisa, lang, false),
                 MoneyUtils.formatBdt(row.sellingPricePaisa, lang, false),
                 MoneyUtils.formatBdt(row.totalCostValuePaisa, lang, false),
-                row.statusLabel
+                row.statusLabel,
+                row.product.lastUpdatedBy.ifBlank { "—" }
             )
         }
         val filterSummary = buildList {
@@ -774,6 +856,7 @@ fun LazyListScope.currentStockReportItems(
             add("Category: ${if (categoryFilter == "ALL") "All Categories" else categoryFilter}")
             add("Product: $selectedProductName")
             add("Status: ${statusFilter.label}")
+            if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
         }.joinToString(" • ")
 
         Row(
@@ -796,7 +879,7 @@ fun LazyListScope.currentStockReportItems(
                             "Stock Value" to MoneyUtils.formatBdt(report.totalCostValuePaisa, lang),
                             "Low / Out" to "${report.lowStockCount} / ${report.outOfStockCount}"
                         ),
-                        columnWeights = listOf(0.8f, 1.6f, 1.0f, 1.5f, 0.8f, 0.9f, 0.9f, 1.0f, 0.9f),
+                        columnWeights = listOf(0.75f, 1.5f, 0.9f, 1.4f, 0.75f, 0.85f, 0.85f, 0.95f, 0.85f, 1.0f),
                         landscape = true
                     ).onFailure { err ->
                         Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
@@ -831,6 +914,7 @@ fun LazyListScope.currentStockReportItems(
                         onCategoryChange("ALL")
                         onProductChange("ALL")
                         onStatusChange(StockStatusFilter.ALL)
+                        onUpdatedByChange("ALL")
                         onMonthReset()
                     },
                     modifier = Modifier.size(44.dp).testTag("stock_reset_filters")
@@ -1024,6 +1108,7 @@ private fun CurrentStockListItemCard(
                         modifier = Modifier.padding(start = 4.dp).size(18.dp)
                     )
                 }
+                LastUpdatedByTag(row.product.lastUpdatedBy)
 
                 // Expandable unit cost / selling price / reorder details
                 AnimatedVisibility(visible = expanded) {
@@ -1054,7 +1139,7 @@ private fun CurrentStockListItemCard(
 }
 
 @Composable
-private fun CompactKpiSummaryBar(
+internal fun CompactKpiSummaryBar(
     metrics: List<Triple<String, String, Color>>
 ) {
     Surface(
@@ -1145,6 +1230,7 @@ internal fun ReportFilterDropdown(
     onSelect: (String) -> Unit,
     testTag: String,
     compact: Boolean = false,
+    inline: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1154,34 +1240,76 @@ internal fun ReportFilterDropdown(
     Box(modifier = modifier) {
         Surface(
             onClick = { expanded = true },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             color = bgColor,
-            border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
+            border = BorderStroke(if (isActive) 1.4.dp else 1.dp, borderColor),
+            modifier = (if (inline) Modifier.widthIn(min = 104.dp, max = 148.dp) else Modifier.fillMaxWidth())
+                .heightIn(min = if (compact) 38.dp else 42.dp)
                 .testTag(testTag)
         ) {
-            if (compact) {
+            if (inline) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             icon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = selectedValue,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 14.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 108.dp)
+                        )
+                        Icon(
+                            imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Select $label",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            } else if (compact) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1194,7 +1322,7 @@ internal fun ReportFilterDropdown(
                     ) {
                         Text(
                             text = selectedValue,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 14.sp),
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1204,7 +1332,7 @@ internal fun ReportFilterDropdown(
                             imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
                             contentDescription = "Select $label",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -1212,7 +1340,7 @@ internal fun ReportFilterDropdown(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1225,12 +1353,12 @@ internal fun ReportFilterDropdown(
                             icon,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Column {
                             Text(
                                 text = label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(

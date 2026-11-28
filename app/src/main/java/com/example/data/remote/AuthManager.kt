@@ -14,10 +14,15 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
@@ -29,12 +34,66 @@ import kotlinx.coroutines.withContext
 
 private const val AUTH_TAG = "Auth"
 
+enum class FirebaseSessionStatus {
+    VALID,
+    REVOKED_OR_DELETED,
+    NETWORK_ERROR
+}
+
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
+    val authListener = FirebaseAuth.AuthStateListener { auth ->
         trySend(auth.currentUser)
     }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
+    val tokenListener = FirebaseAuth.IdTokenListener { auth ->
+        trySend(auth.currentUser)
+    }
+    addAuthStateListener(authListener)
+    addIdTokenListener(tokenListener)
+    awaitClose {
+        removeAuthStateListener(authListener)
+        removeIdTokenListener(tokenListener)
+    }
+}
+
+/**
+ * Forces a server-side check via `reload()` and `getIdToken(true)` so accounts deleted or
+ * disabled from Firebase Console are kicked out immediately instead of waiting for the
+ * 1-hour cached ID token to expire. Offline/network errors never force sign-out.
+ */
+suspend fun verifyFirebaseUserStillValid(user: FirebaseUser): FirebaseSessionStatus {
+    return try {
+        user.reload().await()
+        user.getIdToken(true).await()
+        FirebaseSessionStatus.VALID
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: FirebaseAuthInvalidUserException) {
+        Log.w(AUTH_TAG, "Firebase user no longer valid (${e.errorCode}): ${e.message}")
+        FirebaseSessionStatus.REVOKED_OR_DELETED
+    } catch (e: FirebaseAuthInvalidCredentialsException) {
+        Log.w(AUTH_TAG, "Firebase user credentials revoked (${e.errorCode}): ${e.message}")
+        FirebaseSessionStatus.REVOKED_OR_DELETED
+    } catch (e: FirebaseNetworkException) {
+        Log.d(AUTH_TAG, "Network unavailable during auth validation; preserving session.")
+        FirebaseSessionStatus.NETWORK_ERROR
+    } catch (e: FirebaseAuthException) {
+        val code = e.errorCode.uppercase()
+        if (code in setOf(
+                "ERROR_USER_NOT_FOUND",
+                "ERROR_USER_DISABLED",
+                "ERROR_USER_TOKEN_EXPIRED",
+                "ERROR_INVALID_USER_TOKEN",
+                "USER_NOT_FOUND"
+            )
+        ) {
+            Log.w(AUTH_TAG, "Firebase auth rejected ($code): ${e.message}")
+            FirebaseSessionStatus.REVOKED_OR_DELETED
+        } else {
+            FirebaseSessionStatus.NETWORK_ERROR
+        }
+    } catch (_: Exception) {
+        FirebaseSessionStatus.NETWORK_ERROR
+    }
 }
 
 /**
@@ -125,13 +184,73 @@ fun onGoogleSignInClicked(
 }
 
 /**
- * Sign-out with NonCancellable credential clearing before Firebase Auth signOut.
+ * Re-authenticates the currently signed-in Firebase user with Google via Credential Manager
+ * so sensitive actions like permanent account deletion never fail with RecentLoginRequired.
+ */
+suspend fun reauthenticateWithGoogle(
+    context: Context,
+    credentialManager: CredentialManager
+): Result<Unit> {
+    val user = Firebase.auth.currentUser
+        ?: return Result.failure(IllegalStateException("No signed-in user found."))
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        return Result.failure(IllegalStateException("Google Sign-In configuration missing."))
+    }
+    return try {
+        val activity = context as? Activity
+            ?: return Result.failure(IllegalStateException("Activity context required to verify your Google account."))
+        val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+        val cred = credentialManager.getCredential(activity, request).credential
+        if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+            user.reauthenticate(GoogleAuthProvider.getCredential(token, null)).await()
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException("Unexpected Google credential received."))
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: GetCredentialCancellationException) {
+        Result.failure(IllegalStateException("Verification cancelled. Your account was not deleted."))
+    } catch (e: Exception) {
+        Log.e(AUTH_TAG, "Google re-authentication failed", e)
+        Result.failure(
+            IllegalStateException(
+                "Please verify using the same Google account (${user.email.orEmpty()}) to confirm permanent deletion."
+            )
+        )
+    }
+}
+
+/**
+ * Signs out of Firebase Auth immediately and clears Credential Manager state inside NonCancellable,
+ * guaranteeing clean logout even if the calling screen unmounts immediately.
+ */
+suspend fun finalizeAccountSignOutAndClearCredentials(credentialManager: CredentialManager) {
+    withContext(NonCancellable) {
+        Firebase.auth.signOut()
+        try {
+            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
+        }
+    }
+}
+
+/**
+ * Sign-out with immediate Firebase Auth signOut and NonCancellable credential clearing.
  */
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
+    Firebase.auth.signOut()
     scope.launch {
         withContext(NonCancellable) {
             try {

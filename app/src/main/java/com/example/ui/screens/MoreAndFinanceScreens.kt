@@ -8,10 +8,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -29,24 +33,34 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,7 +70,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +78,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -91,21 +106,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.ExpenseRecord
 import com.example.data.model.JournalEntry
 import com.example.data.model.LedgerAccount
 import com.example.data.remote.ExportManager
 import com.example.domain.AccountType
+import com.example.domain.AppLanguage
 import com.example.domain.ChartOfAccountsDefaults
 import com.example.domain.DashboardPeriod
 import com.example.domain.ErpStrings
 import com.example.domain.ExpenseStatus
+import com.example.domain.FinancialStatementEngine
 import com.example.domain.InventoryReportEngine
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
+import com.example.domain.UserRole
+import com.example.ui.components.CompactSearchBar
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.StatusPill
+import com.example.ui.components.collectUpdatedByOptions
+import com.example.ui.components.matchesUpdatedBy
 import com.example.ui.components.statusColorFor
 import com.example.ui.state.ErpUiState
 import com.example.ui.theme.AmberWarning
@@ -116,68 +140,585 @@ import com.example.ui.theme.IndigoAccent
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RoyalBlue
 
+private data class MoreMenuTileData(
+    val route: String,
+    val title: String,
+    val subtitle: String,
+    val badgeText: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val accent: Color
+)
+
 @Composable
 fun MoreHubScreen(
     state: ErpUiState,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    onSetLanguage: (AppLanguage) -> Unit = {},
+    onSetDarkMode: (Boolean) -> Unit = {},
+    onSwitchUserLogout: () -> Unit = {},
+    onFullSignOut: () -> Unit = {}
 ) {
     val lang = state.language
-    val itemsList = listOf(
-        Triple("accounting", ErpStrings.accounting(lang), "Chart of Accounts (Add/Remove), Journals, P&L & Balance Sheet") to (Icons.Filled.AccountBalance to RoyalBlue),
-        Triple("expenses", ErpStrings.expenses(lang), "Daily Shop Expenses, Categories, Custom Payments & Approvals") to (Icons.AutoMirrored.Filled.ReceiptLong to CrimsonAlert),
-        Triple("reports", ErpStrings.reports(lang), "Stock Report, Inventory Movement, Sales, Purchase, Statements & PDF") to (Icons.Filled.Analytics to EmeraldSuccess),
-        Triple("customers", ErpStrings.customers(lang), "Customer Statements, Credit Limits & Due Collection") to (Icons.Filled.Groups to CobaltBlue),
-        Triple("vendors", ErpStrings.vendors(lang), "Vendor Statements, Payables & Due Settlement") to (Icons.Filled.LocalShipping to AmberWarning),
-        Triple("settings", ErpStrings.settings(lang), "Shops, User Access, Language, Dark Mode, Backup & Account") to (Icons.Filled.Settings to IndigoAccent)
-    )
+    val isAdmin = state.activeRole == UserRole.ADMIN
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+    var showPreferencesDialog by remember { mutableStateOf(false) }
+    val activeContact = state.activeUserContact.takeIf { it.isNotBlank() }
+
+    val pendingExpensesCount = remember(state.expenses) {
+        state.expenses.count {
+            it.status == ExpenseStatus.SUBMITTED.name ||
+                it.status == ExpenseStatus.DRAFT.name ||
+                it.status == ExpenseStatus.APPROVED.name ||
+                it.status == ExpenseStatus.UNPAID.name ||
+                it.status == ExpenseStatus.PARTIAL_PAID.name
+        }
+    }
+
+    val moduleTiles = remember(
+        lang, isAdmin, state.darkMode, state.accounts.size, state.expenses.size, pendingExpensesCount,
+        state.customers.size, state.vendors.size, state.shops.size
+    ) {
+        buildList {
+            // Row 1: Accounting + Expenses
+            if (isAdmin) {
+                add(
+                    MoreMenuTileData(
+                        route = "accounting",
+                        title = ErpStrings.accounting(lang),
+                        subtitle = ErpStrings.tr(lang, "Ledgers, Journals & P&L", "লেজার, জার্নাল ও লাভ-ক্ষতি"),
+                        badgeText = "${state.accounts.size} accts",
+                        icon = Icons.Filled.AccountBalance,
+                        accent = RoyalBlue
+                    )
+                )
+            }
+            add(
+                MoreMenuTileData(
+                    route = "expenses",
+                    title = ErpStrings.expenses(lang),
+                    subtitle = ErpStrings.tr(lang, "Bills, Rent & Approvals", "দৈনিক খরচ ও অনুমোদন"),
+                    badgeText = if (pendingExpensesCount > 0) "$pendingExpensesCount pending" else "${state.expenses.size} items",
+                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                    accent = CrimsonAlert
+                )
+            )
+            // Row 2: Customers + Vendors
+            add(
+                MoreMenuTileData(
+                    route = "customers",
+                    title = ErpStrings.customers(lang),
+                    subtitle = ErpStrings.tr(lang, "Dues & Statements", "বাকি ও কাস্টমার বিবরণী"),
+                    badgeText = "${state.customers.size} total",
+                    icon = Icons.Filled.Groups,
+                    accent = CobaltBlue
+                )
+            )
+            add(
+                MoreMenuTileData(
+                    route = "vendors",
+                    title = ErpStrings.vendors(lang),
+                    subtitle = ErpStrings.tr(lang, "Payables & Settlements", "সাপ্লায়ার ও বকেয়া পরিশোধ"),
+                    badgeText = "${state.vendors.size} total",
+                    icon = Icons.Filled.LocalShipping,
+                    accent = AmberWarning
+                )
+            )
+            // Row 3: Reports & Analytics + Preferences
+            add(
+                MoreMenuTileData(
+                    route = "reports",
+                    title = ErpStrings.reports(lang),
+                    subtitle = ErpStrings.tr(lang, "Stock, Sales & PDF/CSV", "স্টক, বিক্রয় ও রিপোর্ট"),
+                    badgeText = "PDF / CSV",
+                    icon = Icons.Filled.Analytics,
+                    accent = EmeraldSuccess
+                )
+            )
+            add(
+                MoreMenuTileData(
+                    route = "preferences",
+                    title = ErpStrings.tr(lang, "Preferences", "পছন্দসমূহ"),
+                    subtitle = ErpStrings.tr(lang, "Language & Dark Mode", "ভাষা ও ডার্ক মোড"),
+                    badgeText = "${if (lang == AppLanguage.EN) "EN" else "বাংলা"} • ${if (state.darkMode) "Dark" else "Light"}",
+                    icon = Icons.Filled.Tune,
+                    accent = RoyalBlue
+                )
+            )
+            // Row 4+: Others (App Settings & Account)
+            if (isAdmin) {
+                add(
+                    MoreMenuTileData(
+                        route = "settings",
+                        title = ErpStrings.settings(lang),
+                        subtitle = ErpStrings.tr(lang, "Shops, Users & Backup", "দোকান, ইউজার ও ব্যাকআপ"),
+                        badgeText = "${state.shops.size} shop${if (state.shops.size == 1) "" else "s"}",
+                        icon = Icons.Filled.Settings,
+                        accent = IndigoAccent
+                    )
+                )
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Text(
-                text = ErpStrings.tr(lang, "ERP Modules & Administration", "ইআরপি মডিউল ও প্রশাসন"),
-                style = MaterialTheme.typography.titleLarge
-            )
-            Text(
-                text = "${state.activeShop.shopName} • ${state.userNameWithRole}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        items(itemsList) { (meta, visual) ->
-            val (route, title, subtitle) = meta
-            val (icon, color) = visual
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = CardDefaults.outlinedCardBorder(),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onNavigate(route) }
-                    .testTag("more_tile_$route")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier.size(46.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
+        // 1. Modules Section Header + 2-Column Interactive Grid
+        item(key = "more_modules_section") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = ErpStrings.tr(lang, "MODULES & TOOLS", "মডিউল ও টুলস"),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                moduleTiles.chunked(2).forEach { rowTiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(24.dp))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium)
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        rowTiles.forEach { tile ->
+                            MoreModuleGridCard(
+                                tile = tile,
+                                onClick = {
+                                    if (tile.route == "preferences") {
+                                        showPreferencesDialog = true
+                                    } else {
+                                        onNavigate(tile.route)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowTiles.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }
         }
+
+        // 2. Account & Session Card (Log Out / Switch User)
+        item(key = "more_logout_card") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = ErpStrings.tr(lang, "ACCOUNT", "অ্যাকাউন্ট"),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Surface(
+                    onClick = { showLogoutConfirm = true },
+                    color = CrimsonAlert.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.25f)),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("more_tile_logout")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CrimsonAlert.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Log Out",
+                                tint = CrimsonAlert,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = ErpStrings.tr(lang, "Log Out / Switch User", "লগ আউট / ইউজার পরিবর্তন"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CrimsonAlert
+                            )
+                            Text(
+                                text = buildString {
+                                    append(state.userNameWithRole)
+                                    if (activeContact != null) append(" • $activeContact")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = CrimsonAlert.copy(alpha = 0.75f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(72.dp)) }
+    }
+
+    if (showPreferencesDialog) {
+        AlertDialog(
+            onDismissRequest = { showPreferencesDialog = false },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        tint = RoyalBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = ErpStrings.tr(lang, "Preferences", "পছন্দসমূহ"),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("more_appearance_localization_card"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Language Row
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(RoyalBlue.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Language,
+                                        contentDescription = "Language",
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = ErpStrings.tr(lang, "Language", "ভাষা"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (lang == AppLanguage.EN) "English" else "বাংলা",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = lang == AppLanguage.EN,
+                                    onClick = { onSetLanguage(AppLanguage.EN) },
+                                    label = { Text("English (EN)", fontWeight = FontWeight.SemiBold) },
+                                    modifier = Modifier.weight(1f).testTag("more_lang_en_chip")
+                                )
+                                FilterChip(
+                                    selected = lang == AppLanguage.BN,
+                                    onClick = { onSetLanguage(AppLanguage.BN) },
+                                    label = { Text("বাংলা", fontWeight = FontWeight.SemiBold) },
+                                    modifier = Modifier.weight(1f).testTag("more_lang_bn_chip")
+                                )
+                            }
+                        }
+                    }
+
+                    // Dark Mode Row
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSetDarkMode(!state.darkMode) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(IndigoAccent.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (state.darkMode) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                                        contentDescription = "Theme Mode",
+                                        tint = IndigoAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = ErpStrings.tr(lang, "Dark Mode", "ডার্ক মোড"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (state.darkMode) {
+                                            ErpStrings.tr(lang, "Dark theme enabled", "ডার্ক থিম চালু আছে")
+                                        } else {
+                                            ErpStrings.tr(lang, "Light theme enabled", "লাইট থিম চালু আছে")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = state.darkMode,
+                                onCheckedChange = onSetDarkMode,
+                                modifier = Modifier.testTag("dark_mode_switch")
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showPreferencesDialog = false },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("preferences_done_button")
+                ) {
+                    Text(ErpStrings.tr(lang, "Done", "সম্পন্ন"))
+                }
+            }
+        )
+    }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = null,
+                        tint = CrimsonAlert,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Confirm Log Out",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = state.userNameWithRole,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (activeContact != null) {
+                                Text(
+                                    text = activeContact,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Are you sure you want to log out? You will return to the Sign-In screen to log in with Email/Phone + Password or Google.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showLogoutConfirm = false
+                            onFullSignOut()
+                        },
+                        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonAlert),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_full_signout_button")
+                    ) {
+                        Text(
+                            text = if (state.isDemoMode) "Exit Demo Mode Completely" else "Disconnect Google Account",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showLogoutConfirm = false
+                        onSwitchUserLogout()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("confirm_logout_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Log Out", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showLogoutConfirm = false },
+                    modifier = Modifier.testTag("cancel_logout_button")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MoreModuleGridCard(
+    tile: MoreMenuTileData,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("more_tile_${tile.route}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(tile.accent.copy(alpha = 0.13f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = tile.icon,
+                        contentDescription = tile.title,
+                        tint = tile.accent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = tile.accent.copy(alpha = 0.11f)
+                ) {
+                    Text(
+                        text = tile.badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = tile.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tile.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = tile.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -205,8 +746,19 @@ fun AccountingScreen(
     var accountPendingDelete by remember { mutableStateOf<LedgerAccount?>(null) }
     var blockedDeleteAccount by remember { mutableStateOf<LedgerAccount?>(null) }
 
-    val sortedAccounts = remember(state.accounts) {
-        state.accounts.sortedWith(compareBy<LedgerAccount> { it.systemAccount }.thenBy { it.code })
+    var accountsUpdatedByFilter by remember { mutableStateOf("ALL") }
+    val accountsUpdatedByOptions = remember(state.accounts, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.accounts.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
+
+    val sortedAccounts = remember(state.accounts, accountsUpdatedByFilter) {
+        state.accounts
+            .filter { matchesUpdatedBy(it.lastUpdatedBy, accountsUpdatedByFilter) }
+            .sortedWith(compareBy<LedgerAccount> { it.systemAccount }.thenBy { it.code })
     }
 
     val usedAccountCodes = remember(state.journalEntries, state.payments) {
@@ -231,23 +783,49 @@ fun AccountingScreen(
     // Journal Filters & Search
     var selectedJournalFilter by remember { mutableStateOf(JournalFilterCategory.ALL) }
     var journalSearchQuery by remember { mutableStateOf("") }
+    var journalUpdatedByFilter by remember { mutableStateOf("ALL") }
 
-    val filteredJournals = remember(state.journalEntries, selectedJournalFilter, journalSearchQuery) {
+    val journalUpdatedByOptions = remember(state.journalEntries, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.journalEntries.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
+
+    val filteredJournals = remember(state.journalEntries, selectedJournalFilter, journalSearchQuery, journalUpdatedByFilter) {
         val q = journalSearchQuery.trim()
         state.journalEntries.filter { je ->
             val matchesCat = selectedJournalFilter.matches(je.referenceType)
+            val matchesUser = matchesUpdatedBy(je.lastUpdatedBy, journalUpdatedByFilter)
             val matchesQuery = q.isBlank() ||
                 je.entryNumber.contains(q, ignoreCase = true) ||
                 je.referenceType.contains(q, ignoreCase = true) ||
                 je.description.contains(q, ignoreCase = true) ||
+                je.lastUpdatedBy.contains(q, ignoreCase = true) ||
                 je.lines.any { it.accountCode.contains(q, ignoreCase = true) || it.accountName.contains(q, ignoreCase = true) }
-            matchesCat && matchesQuery
+            matchesCat && matchesUser && matchesQuery
         }
     }
 
     val journalCountsByCategory = remember(state.journalEntries) {
         JournalFilterCategory.entries.associateWith { cat ->
             state.journalEntries.count { cat.matches(it.referenceType) }
+        }
+    }
+
+    // Audit Trail Filter
+    var auditUpdatedByFilter by remember { mutableStateOf("ALL") }
+    val auditUpdatedByOptions = remember(state.auditLogs, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.auditLogs.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
+    val filteredAuditLogs = remember(state.auditLogs, auditUpdatedByFilter) {
+        state.auditLogs.filter { log ->
+            matchesUpdatedBy(log.lastUpdatedBy, auditUpdatedByFilter)
         }
     }
 
@@ -274,68 +852,105 @@ fun AccountingScreen(
         when (tab) {
             0 -> LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Chart of Accounts (${state.accounts.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Button(
-                            onClick = { showAddAccountDialog = true },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("add_ledger_account_button")
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Add Account")
-                        }
-                    }
-                }
-                items(sortedAccounts, key = { it.id }) { acct ->
-                    val hasTransactions = acct.code.uppercase() in usedAccountCodes || acct.balancePaisa != 0L
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = CardDefaults.outlinedCardBorder(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("${acct.code} • ${acct.name}", style = MaterialTheme.typography.titleSmall)
-                                    if (!acct.systemAccount) {
-                                        StatusPill("CUSTOM", CobaltBlue)
-                                    }
-                                }
-                                Text("${acct.accountType} (${acct.subType})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (accountsUpdatedByFilter == "ALL") "Chart of Accounts (${state.accounts.size})"
+                                else "Showing ${sortedAccounts.size} of ${state.accounts.size}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Button(
+                                onClick = { showAddAccountDialog = true },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("add_ledger_account_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add Account")
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    MoneyUtils.formatBdt(acct.balancePaisa, lang),
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
-                                    color = if (acct.balancePaisa >= 0L) MaterialTheme.colorScheme.onSurface else CrimsonAlert
-                                )
-                                if (canDeleteAccounting) {
-                                    IconButton(
-                                        onClick = {
-                                            if (hasTransactions) blockedDeleteAccount = acct
-                                            else accountPendingDelete = acct
-                                        },
-                                        modifier = Modifier.size(40.dp).testTag("delete_account_${acct.code}")
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = if (hasTransactions) "Cannot delete ${acct.name} (has transactions)" else "Delete ${acct.name}",
-                                            tint = if (hasTransactions) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else CrimsonAlert,
-                                            modifier = Modifier.size(19.dp)
-                                        )
+                        }
+                        ReportFilterDropdown(
+                            label = "Updated By",
+                            selectedValue = if (accountsUpdatedByFilter == "ALL") "All Users" else accountsUpdatedByFilter,
+                            icon = Icons.Filled.Person,
+                            options = accountsUpdatedByOptions,
+                            selectedKey = accountsUpdatedByFilter,
+                            isActive = accountsUpdatedByFilter != "ALL",
+                            onSelect = { accountsUpdatedByFilter = it },
+                            testTag = "accounts_updated_by_filter",
+                            compact = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                if (sortedAccounts.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            EmptyStateCard(
+                                Icons.Filled.AccountBalance,
+                                "No matching accounts",
+                                "No ledger accounts matched Updated By: $accountsUpdatedByFilter."
+                            )
+                            if (accountsUpdatedByFilter != "ALL") {
+                                OutlinedButton(onClick = { accountsUpdatedByFilter = "ALL" }) {
+                                    Text("Show All Accounts")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(sortedAccounts, key = { it.id }) { acct ->
+                        val hasTransactions = acct.code.uppercase() in usedAccountCodes || acct.balancePaisa != 0L
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = CardDefaults.outlinedCardBorder(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("${acct.code} • ${acct.name}", style = MaterialTheme.typography.titleSmall)
+                                        if (!acct.systemAccount) {
+                                            StatusPill("CUSTOM", CobaltBlue)
+                                        }
+                                    }
+                                    Text("${acct.accountType} (${acct.subType})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    LastUpdatedByTag(acct.lastUpdatedBy)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        MoneyUtils.formatBdt(acct.balancePaisa, lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold),
+                                        color = if (acct.balancePaisa >= 0L) MaterialTheme.colorScheme.onSurface else CrimsonAlert
+                                    )
+                                    if (canDeleteAccounting) {
+                                        IconButton(
+                                            onClick = {
+                                                if (hasTransactions) blockedDeleteAccount = acct
+                                                else accountPendingDelete = acct
+                                            },
+                                            modifier = Modifier.size(40.dp).testTag("delete_account_${acct.code}")
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Delete,
+                                                contentDescription = if (hasTransactions) "Cannot delete ${acct.name} (has transactions)" else "Delete ${acct.name}",
+                                                tint = if (hasTransactions) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f) else CrimsonAlert,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -344,43 +959,56 @@ fun AccountingScreen(
                 }
             }
             1 -> LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    OutlinedTextField(
-                        value = journalSearchQuery,
-                        onValueChange = { journalSearchQuery = it },
-                        placeholder = { Text("Search entry #, narration, or account...") },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (journalSearchQuery.isNotBlank()) {
-                                IconButton(onClick = { journalSearchQuery = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("journals_search_input")
-                    )
-                }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        JournalFilterCategory.entries.forEach { category ->
-                            val count = journalCountsByCategory[category] ?: 0
-                            val chipLabel = if (category == JournalFilterCategory.ALL || count > 0) {
-                                "${category.label} ($count)"
-                            } else {
-                                category.label
-                            }
-                            FilterChip(
-                                selected = selectedJournalFilter == category,
-                                onClick = { selectedJournalFilter = category },
-                                label = { Text(chipLabel) },
-                                modifier = Modifier.testTag("journal_filter_${category.name.lowercase()}")
-                            )
+                item(key = "journals_search_and_filters_row") {
+                    val categoryOptions = remember(journalCountsByCategory) {
+                        JournalFilterCategory.entries.map { cat ->
+                            val count = journalCountsByCategory[cat] ?: 0
+                            val label = if (cat == JournalFilterCategory.ALL || count > 0) "${cat.label} ($count)" else cat.label
+                            cat.name to label
                         }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CompactSearchBar(
+                            value = journalSearchQuery,
+                            onValueChange = { journalSearchQuery = it },
+                            placeholder = "Search entry, account...",
+                            contentDescription = "Search journals",
+                            testTag = "journals_search_input",
+                            modifier = Modifier.width(165.dp)
+                        )
+                        ReportFilterDropdown(
+                            label = "Category",
+                            selectedValue = selectedJournalFilter.label,
+                            icon = Icons.Filled.FilterList,
+                            options = categoryOptions,
+                            selectedKey = selectedJournalFilter.name,
+                            isActive = selectedJournalFilter != JournalFilterCategory.ALL,
+                            onSelect = { key ->
+                                selectedJournalFilter = JournalFilterCategory.entries.firstOrNull { it.name == key }
+                                    ?: JournalFilterCategory.ALL
+                            },
+                            testTag = "journal_category_filter",
+                            compact = true,
+                            inline = true
+                        )
+                        ReportFilterDropdown(
+                            label = "Updated By",
+                            selectedValue = if (journalUpdatedByFilter == "ALL") "All" else journalUpdatedByFilter,
+                            icon = Icons.Filled.Person,
+                            options = journalUpdatedByOptions,
+                            selectedKey = journalUpdatedByFilter,
+                            isActive = journalUpdatedByFilter != "ALL",
+                            onSelect = { journalUpdatedByFilter = it },
+                            testTag = "journals_updated_by_filter",
+                            compact = true,
+                            inline = true
+                        )
                     }
                 }
                 if (state.journalEntries.isNotEmpty()) {
@@ -390,7 +1018,7 @@ fun AccountingScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val headerLabel = if (selectedJournalFilter == JournalFilterCategory.ALL && journalSearchQuery.isBlank()) {
+                            val headerLabel = if (selectedJournalFilter == JournalFilterCategory.ALL && journalSearchQuery.isBlank() && journalUpdatedByFilter == "ALL") {
                                 "Journal Entries (${filteredJournals.size})"
                             } else {
                                 "Showing ${filteredJournals.size} of ${state.journalEntries.size}"
@@ -469,6 +1097,7 @@ fun AccountingScreen(
                                 onClick = {
                                     selectedJournalFilter = JournalFilterCategory.ALL
                                     journalSearchQuery = ""
+                                    journalUpdatedByFilter = "ALL"
                                 },
                                 modifier = Modifier.testTag("journals_reset_filter_button")
                             ) {
@@ -539,43 +1168,27 @@ fun AccountingScreen(
                                         }
                                     }
                                 }
+                                LastUpdatedByTag(je.lastUpdatedBy)
                             }
                         }
                     }
                 }
             }
             2 -> {
-                val st = state.statements
-                val trialBalanceRows = listOf(
-                    "Total Debits" to MoneyUtils.formatBdt(st.trialBalanceDebitPaisa, lang),
-                    "Total Credits" to MoneyUtils.formatBdt(st.trialBalanceCreditPaisa, lang),
-                    "Ledger Status" to if (st.trialBalanceDebitPaisa == st.trialBalanceCreditPaisa) "BALANCED ✓" else "CHECK VARIANCE"
-                )
-                val pnlRows = listOf(
-                    "Net Sales Revenue" to MoneyUtils.formatBdt(st.totalRevenuePaisa, lang),
-                    "Less: Cost of Goods Sold (COGS)" to MoneyUtils.formatBdt(st.totalCogsPaisa, lang),
-                    "Gross Profit" to MoneyUtils.formatBdt(st.grossProfitPaisa, lang),
-                    "Less: Operating Expenses" to MoneyUtils.formatBdt(st.totalOperatingExpensesPaisa, lang),
-                    "Net Profit / (Loss)" to MoneyUtils.formatBdt(st.netProfitPaisa, lang)
-                )
-                val balanceSheetRows = listOf(
-                    "Total Assets" to MoneyUtils.formatBdt(st.totalAssetsPaisa, lang),
-                    "Total Liabilities" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa, lang),
-                    "Owner's Equity + Net Profit" to MoneyUtils.formatBdt(st.totalEquityWithProfitPaisa, lang),
-                    "Liabilities + Equity" to MoneyUtils.formatBdt(st.totalLiabilitiesPaisa + st.totalEquityWithProfitPaisa, lang)
-                )
-                val cashFlowRows = listOf(
-                    "Customer Cash Inflows" to MoneyUtils.formatBdt(st.cashInflowPaisa, lang),
-                    "Vendor & Expense Outflows" to MoneyUtils.formatBdt(st.cashOutflowPaisa, lang),
-                    "Net Cash Flow" to MoneyUtils.formatBdt(st.netCashFlowPaisa, lang)
-                )
+                val sections = remember(state.statements, lang) {
+                    FinancialStatementEngine.toDisplaySections(state.statements, lang)
+                }
+                val trialBalanceSection = sections[0]
+                val pnlSection = sections[1]
+                val balanceSheetSection = sections[2]
+                val cashFlowSection = sections[3]
 
-                fun exportPdf(title: String, sections: List<Pair<String, List<Pair<String, String>>>>) {
+                fun exportPdf(title: String, exportSections: List<Pair<String, List<Pair<String, String>>>>) {
                     ExportManager.exportFinancialStatementsPdfAndShare(
                         context = context,
                         shop = state.activeShop,
                         reportTitle = title,
-                        sections = sections
+                        sections = exportSections
                     ).onFailure { err ->
                         Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
                     }
@@ -587,12 +1200,7 @@ fun AccountingScreen(
                             onClick = {
                                 exportPdf(
                                     title = "Financial Statements",
-                                    sections = listOf(
-                                        "Trial Balance" to trialBalanceRows,
-                                        "Profit & Loss (Income Statement)" to pnlRows,
-                                        "Balance Sheet" to balanceSheetRows,
-                                        "Cash Flow Summary" to cashFlowRows
-                                    )
+                                    exportSections = sections
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -608,33 +1216,33 @@ fun AccountingScreen(
                     }
                     item {
                         StatementCard(
-                            title = "Trial Balance",
-                            rows = trialBalanceRows,
-                            onExportPdf = { exportPdf("Trial Balance", listOf("Trial Balance" to trialBalanceRows)) },
+                            title = trialBalanceSection.first,
+                            rows = trialBalanceSection.second,
+                            onExportPdf = { exportPdf("Trial Balance", listOf(trialBalanceSection)) },
                             exportTestTag = "export_trial_balance_pdf"
                         )
                     }
                     item {
                         StatementCard(
-                            title = "Profit & Loss (Income Statement)",
-                            rows = pnlRows,
-                            onExportPdf = { exportPdf("Profit and Loss Statement", listOf("Profit & Loss (Income Statement)" to pnlRows)) },
+                            title = pnlSection.first,
+                            rows = pnlSection.second,
+                            onExportPdf = { exportPdf("Profit and Loss Statement", listOf(pnlSection)) },
                             exportTestTag = "export_pnl_pdf"
                         )
                     }
                     item {
                         StatementCard(
-                            title = "Balance Sheet",
-                            rows = balanceSheetRows,
-                            onExportPdf = { exportPdf("Balance Sheet", listOf("Balance Sheet" to balanceSheetRows)) },
+                            title = balanceSheetSection.first,
+                            rows = balanceSheetSection.second,
+                            onExportPdf = { exportPdf("Balance Sheet", listOf(balanceSheetSection)) },
                             exportTestTag = "export_balance_sheet_pdf"
                         )
                     }
                     item {
                         StatementCard(
-                            title = "Cash Flow Summary",
-                            rows = cashFlowRows,
-                            onExportPdf = { exportPdf("Cash Flow Summary", listOf("Cash Flow Summary" to cashFlowRows)) },
+                            title = cashFlowSection.first,
+                            rows = cashFlowSection.second,
+                            onExportPdf = { exportPdf("Cash Flow Summary", listOf(cashFlowSection)) },
                             exportTestTag = "export_cash_flow_pdf"
                         )
                     }
@@ -644,11 +1252,26 @@ fun AccountingScreen(
             3 -> {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item {
-                        Text(
-                            "Accounting & System Audit Trail (${state.auditLogs.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                if (auditUpdatedByFilter == "ALL") "Accounting & System Audit Trail (${state.auditLogs.size})"
+                                else "Showing ${filteredAuditLogs.size} of ${state.auditLogs.size} Audit Logs",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            ReportFilterDropdown(
+                                label = "Updated By",
+                                selectedValue = if (auditUpdatedByFilter == "ALL") "All Users" else auditUpdatedByFilter,
+                                icon = Icons.Filled.Person,
+                                options = auditUpdatedByOptions,
+                                selectedKey = auditUpdatedByFilter,
+                                isActive = auditUpdatedByFilter != "ALL",
+                                onSelect = { auditUpdatedByFilter = it },
+                                testTag = "audit_updated_by_filter",
+                                compact = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                     if (state.auditLogs.isEmpty()) {
                         item {
@@ -658,8 +1281,25 @@ fun AccountingScreen(
                                 "Every transaction, edit, and deletion is recorded here."
                             )
                         }
+                    } else if (filteredAuditLogs.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                EmptyStateCard(
+                                    Icons.Filled.AccountBalance,
+                                    "No matching audit logs",
+                                    "No audit entries matched Updated By: $auditUpdatedByFilter."
+                                )
+                                OutlinedButton(onClick = { auditUpdatedByFilter = "ALL" }) {
+                                    Text("Show All Audit Logs")
+                                }
+                            }
+                        }
                     } else {
-                        items(state.auditLogs, key = { it.id }) { log ->
+                        items(filteredAuditLogs, key = { it.id }) { log ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 border = CardDefaults.outlinedCardBorder(),
@@ -674,8 +1314,15 @@ fun AccountingScreen(
                                     if (log.reason.isNotBlank()) {
                                         Text("Reason: ${log.reason}", style = MaterialTheme.typography.labelSmall, color = RoyalBlue)
                                     }
-                                    log.createdAt?.toDate()?.time?.let { t ->
-                                        Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        LastUpdatedByTag(log.lastUpdatedBy)
+                                        log.createdAt?.toDate()?.time?.let { t ->
+                                            Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
                             }
@@ -884,12 +1531,13 @@ fun AccountingScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExpensesScreen(
     state: ErpUiState,
     onBack: () -> Unit,
-    onCreateExpense: (category: String, desc: String, amountPaisa: Long, method: String, receiptRef: String, payNow: Boolean) -> Unit,
-    onAdvanceExpense: (expenseId: String, action: String, methodCode: String) -> Unit,
+    onCreateExpense: (category: String, desc: String, amountPaisa: Long, method: String, receiptRef: String, payNow: Boolean, initialPaidPaisa: Long?) -> Unit,
+    onAdvanceExpense: (expenseId: String, action: String, methodCode: String, payAmountPaisa: Long?) -> Unit,
     onUpdateExpense: (expenseId: String, description: String, receiptRef: String, paymentMethod: String, reason: String) -> Unit = { _, _, _, _, _ -> },
     onDeleteExpenses: (List<String>) -> Unit
 ) {
@@ -910,6 +1558,15 @@ fun ExpensesScreen(
     var statusFilter by remember { mutableStateOf("ALL") }
     var monthFilter by remember { mutableStateOf("ALL") }
     var categoryFilter by remember { mutableStateOf("ALL") }
+    var updatedByFilter by remember { mutableStateOf("ALL") }
+
+    val updatedByOptions = remember(state.expenses, state.staff, state.activeUserDisplayName) {
+        collectUpdatedByOptions(
+            recordValues = state.expenses.map { it.lastUpdatedBy },
+            staffNames = state.staff.map { it.name },
+            activeUserName = state.activeUserDisplayName
+        )
+    }
 
     val monthOptions = remember(state.expenses) {
         InventoryReportEngine.collectMonthOptions(state.expenses.map { it.dateEpochMs })
@@ -934,23 +1591,25 @@ fun ExpensesScreen(
         nonRejectedExpenses.filter { it.dateEpochMs in monthStart..monthEnd }.sumOf { it.amountPaisa }
     }
     val paidExpenses = remember(state.expenses) { state.expenses.filter { it.status == ExpenseStatus.PAID.name } }
-    val paidExpensePaisa = remember(paidExpenses) { paidExpenses.sumOf { it.amountPaisa } }
+    val paidExpensePaisa = remember(nonRejectedExpenses) { nonRejectedExpenses.sumOf { it.effectivePaidPaisa() } }
     val pendingExpenses = remember(state.expenses) {
         state.expenses.filter {
             it.status == ExpenseStatus.SUBMITTED.name ||
                 it.status == ExpenseStatus.DRAFT.name ||
                 it.status == ExpenseStatus.APPROVED.name ||
-                it.status == ExpenseStatus.UNPAID.name
+                it.status == ExpenseStatus.UNPAID.name ||
+                it.status == ExpenseStatus.PARTIAL_PAID.name
         }
     }
-    val pendingExpensePaisa = remember(pendingExpenses) { pendingExpenses.sumOf { it.amountPaisa } }
+    val pendingExpensePaisa = remember(pendingExpenses) { pendingExpenses.sumOf { it.effectiveDuePaisa() } }
 
     val hasActiveFilters = searchQuery.isNotBlank() ||
         statusFilter != "ALL" ||
         monthFilter != "ALL" ||
-        categoryFilter != "ALL"
+        categoryFilter != "ALL" ||
+        updatedByFilter != "ALL"
 
-    val filteredExpenses = remember(state.expenses, searchQuery, statusFilter, monthFilter, categoryFilter) {
+    val filteredExpenses = remember(state.expenses, state.activeShop.paymentMethods, searchQuery, statusFilter, monthFilter, categoryFilter, updatedByFilter) {
         val q = searchQuery.trim()
         state.expenses.filter { exp ->
             val matchStatus = when (statusFilter) {
@@ -958,19 +1617,29 @@ fun ExpensesScreen(
                 "PENDING" -> exp.status == ExpenseStatus.SUBMITTED.name ||
                     exp.status == ExpenseStatus.DRAFT.name ||
                     exp.status == ExpenseStatus.APPROVED.name ||
-                    exp.status == ExpenseStatus.UNPAID.name
+                    exp.status == ExpenseStatus.UNPAID.name ||
+                    exp.status == ExpenseStatus.PARTIAL_PAID.name
                 else -> exp.status == statusFilter
             }
             val matchMonth = InventoryReportEngine.matchesMonth(exp.dateEpochMs, monthFilter)
             val matchCategory = categoryFilter == "ALL" ||
                 exp.category.ifBlank { "General" }.equals(categoryFilter, ignoreCase = true)
+            val matchUpdatedBy = matchesUpdatedBy(exp.lastUpdatedBy, updatedByFilter)
+            val resolvedMethodLabel = when (exp.paymentMethod.uppercase()) {
+                "UNPAID" -> "Unpaid"
+                "SPLIT" -> "Split"
+                "" -> "Cash"
+                else -> state.activeShop.resolvePaymentMethod(exp.paymentMethod).label
+            }
             val matchQuery = q.isBlank() ||
                 exp.expenseNumber.contains(q, ignoreCase = true) ||
                 exp.category.contains(q, ignoreCase = true) ||
                 exp.description.contains(q, ignoreCase = true) ||
                 exp.receiptRef.contains(q, ignoreCase = true) ||
-                exp.paymentMethod.contains(q, ignoreCase = true)
-            matchStatus && matchMonth && matchCategory && matchQuery
+                exp.paymentMethod.contains(q, ignoreCase = true) ||
+                resolvedMethodLabel.contains(q, ignoreCase = true) ||
+                exp.lastUpdatedBy.contains(q, ignoreCase = true)
+            matchStatus && matchMonth && matchCategory && matchUpdatedBy && matchQuery
         }
     }
     val filteredTotalPaisa = remember(filteredExpenses) {
@@ -978,6 +1647,7 @@ fun ExpensesScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             SubScreenTopBar(
                 title = ErpStrings.expenses(lang),
@@ -1001,25 +1671,31 @@ fun ExpensesScreen(
         },
         floatingActionButton = {
             if (!selectionMode) {
-                FloatingActionButton(
+                SmallFloatingActionButton(
                     onClick = { showAddDialog = true },
+                    shape = RoundedCornerShape(14.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
                     modifier = Modifier.testTag("add_expense_fab")
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add Expense")
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Add Expense",
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 5.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // 1. Mini Dashboard Banner (Today, This Month, Paid & Pending Breakdown)
             item(key = "expense_mini_dashboard") {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(14.dp),
                     shadowElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth().testTag("expense_mini_dashboard")
                 ) {
@@ -1027,9 +1703,9 @@ fun ExpensesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(Brush.linearGradient(listOf(RoyalBlue, CobaltBlue)))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1043,7 +1719,7 @@ fun ExpensesScreen(
                                     )
                                     Text(
                                         text = MoneyUtils.formatBdt(todayExpensePaisa, lang),
-                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                        style = MaterialTheme.typography.titleLarge.copy(
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold
                                         ),
@@ -1217,15 +1893,18 @@ fun ExpensesScreen(
                 }
             }
 
-            // 2. Side-by-Side Search + Status Filter + Month Filter + Category Pills
+            // 2. Single-Line Search + Status + Month + Category + Updated By Filters
             item(key = "expenses_filter_bar") {
                 var statusMenuExpanded by remember { mutableStateOf(false) }
                 var monthMenuExpanded by remember { mutableStateOf(false) }
+                var categoryMenuExpanded by remember { mutableStateOf(false) }
+                var updatedByMenuExpanded by remember { mutableStateOf(false) }
 
                 val statusChipText = when (statusFilter) {
                     "ALL" -> "Status"
                     "PENDING" -> "Pending"
                     ExpenseStatus.PAID.name -> "Paid"
+                    ExpenseStatus.PARTIAL_PAID.name -> "Partial"
                     ExpenseStatus.SUBMITTED.name -> "Submitted"
                     ExpenseStatus.APPROVED.name -> "Approved"
                     ExpenseStatus.UNPAID.name -> "Unpaid"
@@ -1235,7 +1914,7 @@ fun ExpensesScreen(
                 val statusAccent = when (statusFilter) {
                     ExpenseStatus.PAID.name -> EmeraldSuccess
                     ExpenseStatus.REJECTED.name -> CrimsonAlert
-                    "PENDING", ExpenseStatus.SUBMITTED.name, ExpenseStatus.UNPAID.name -> AmberWarning
+                    "PENDING", ExpenseStatus.SUBMITTED.name, ExpenseStatus.UNPAID.name, ExpenseStatus.PARTIAL_PAID.name -> AmberWarning
                     ExpenseStatus.APPROVED.name -> CobaltBlue
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
@@ -1244,257 +1923,365 @@ fun ExpensesScreen(
                 } else {
                     InventoryReportEngine.formatMonthLabel(monthFilter)
                 }
+                val categoryChipText = if (categoryFilter == "ALL") "Category" else categoryFilter
+                val updatedByChipText = if (updatedByFilter == "ALL") "User" else updatedByFilter
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Compact Search Input
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .width(142.dp)
+                            .height(36.dp)
                     ) {
-                        // Compact Search Input
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search expenses",
+                                tint = if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Search,
-                                    contentDescription = "Search expenses",
-                                    tint = if (searchQuery.isNotBlank()) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(17.dp)
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(RoyalBlue),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("expense_search_input")
                                 )
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Search #, category...",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                            }
+                            if (searchQuery.isNotBlank()) {
+                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription = "Clear search",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(RoyalBlue),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("expense_search_input")
-                                    )
-                                }
-                                if (searchQuery.isNotBlank()) {
-                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                        IconButton(
-                                            onClick = { searchQuery = "" },
-                                            modifier = Modifier.size(22.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Close,
-                                                contentDescription = "Clear search",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Compact Status Dropdown Pill
-                        Box {
-                            val isStatusActive = statusFilter != "ALL"
-                            Surface(
-                                onClick = { statusMenuExpanded = true },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isStatusActive) statusAccent.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isStatusActive) statusAccent else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .height(42.dp)
-                                    .testTag("expense_status_filter")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = statusChipText,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (isStatusActive) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isStatusActive) statusAccent else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = "Filter by status",
-                                        tint = if (isStatusActive) statusAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = statusMenuExpanded,
-                                onDismissRequest = { statusMenuExpanded = false }
-                            ) {
-                                listOf(
-                                    Triple("ALL", "All Status (${state.expenses.size})", MaterialTheme.colorScheme.onSurface),
-                                    Triple(ExpenseStatus.PAID.name, "Paid (${paidExpenses.size})", EmeraldSuccess),
-                                    Triple("PENDING", "Pending (${pendingExpenses.size})", AmberWarning),
-                                    Triple(ExpenseStatus.SUBMITTED.name, "Submitted", AmberWarning),
-                                    Triple(ExpenseStatus.APPROVED.name, "Approved", CobaltBlue),
-                                    Triple(ExpenseStatus.UNPAID.name, "Unpaid", AmberWarning),
-                                    Triple(ExpenseStatus.REJECTED.name, "Rejected", CrimsonAlert)
-                                ).forEach { (key, label, tint) ->
-                                    val selected = statusFilter == key
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = label,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (selected) tint else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        },
-                                        onClick = {
-                                            statusFilter = key
-                                            statusMenuExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Compact Month Dropdown Pill
-                        Box {
-                            val isMonthActive = monthFilter != "ALL"
-                            Surface(
-                                onClick = { monthMenuExpanded = true },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isMonthActive) RoyalBlue.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .height(42.dp)
-                                    .testTag("expense_month_filter")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = monthChipText,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (isMonthActive) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = "Filter by month",
-                                        tint = if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = monthMenuExpanded,
-                                onDismissRequest = { monthMenuExpanded = false }
-                            ) {
-                                monthOptions.forEach { (monthKey, monthLabel) ->
-                                    val selected = monthFilter == monthKey
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                monthLabel,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
-                                            )
-                                        },
-                                        onClick = {
-                                            monthFilter = monthKey
-                                            monthMenuExpanded = false
-                                        }
-                                    )
                                 }
                             }
                         }
                     }
 
-                    // Compact Scrollable Category Pills
-                    if (categoryCounts.isNotEmpty()) {
-                        Row(
+                    // Status Dropdown Pill
+                    Box {
+                        val isStatusActive = statusFilter != "ALL"
+                        Surface(
+                            onClick = { statusMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isStatusActive) statusAccent.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isStatusActive) statusAccent else MaterialTheme.colorScheme.outlineVariant
+                            ),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .height(36.dp)
+                                .testTag("expense_status_filter")
                         ) {
-                            val allCatSelected = categoryFilter == "ALL"
-                            Surface(
-                                onClick = { categoryFilter = "ALL" },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (allCatSelected) RoyalBlue else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (allCatSelected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier.testTag("expense_cat_all")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "All (${state.expenses.size})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (allCatSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (allCatSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    text = statusChipText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isStatusActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isStatusActive) statusAccent else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Filter by status",
+                                    tint = if (isStatusActive) statusAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
+                        }
+                        DropdownMenu(
+                            expanded = statusMenuExpanded,
+                            onDismissRequest = { statusMenuExpanded = false }
+                        ) {
+                            listOf(
+                                Triple("ALL", "All Status (${state.expenses.size})", MaterialTheme.colorScheme.onSurface),
+                                Triple(ExpenseStatus.PAID.name, "Paid (${paidExpenses.size})", EmeraldSuccess),
+                                Triple("PENDING", "Pending (${pendingExpenses.size})", AmberWarning),
+                                Triple(ExpenseStatus.PARTIAL_PAID.name, "Partial Paid", AmberWarning),
+                                Triple(ExpenseStatus.SUBMITTED.name, "Submitted", AmberWarning),
+                                Triple(ExpenseStatus.APPROVED.name, "Approved", CobaltBlue),
+                                Triple(ExpenseStatus.UNPAID.name, "Unpaid", AmberWarning),
+                                Triple(ExpenseStatus.REJECTED.name, "Rejected", CrimsonAlert)
+                            ).forEach { (key, label, tint) ->
+                                val selected = statusFilter == key
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) tint else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        statusFilter = key
+                                        statusMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Month Dropdown Pill
+                    Box {
+                        val isMonthActive = monthFilter != "ALL"
+                        Surface(
+                            onClick = { monthMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isMonthActive) RoyalBlue.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("expense_month_filter")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = monthChipText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isMonthActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Filter by month",
+                                    tint = if (isMonthActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = monthMenuExpanded,
+                            onDismissRequest = { monthMenuExpanded = false }
+                        ) {
+                            monthOptions.forEach { (monthKey, monthLabel) ->
+                                val selected = monthFilter == monthKey
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            monthLabel,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        monthFilter = monthKey
+                                        monthMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Category Dropdown Pill
+                    Box {
+                        val isCatActive = categoryFilter != "ALL"
+                        Surface(
+                            onClick = { categoryMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isCatActive) RoyalBlue.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isCatActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("expense_category_filter")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = categoryChipText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isCatActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isCatActive) RoyalBlue else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 96.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Filter by category",
+                                    tint = if (isCatActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = categoryMenuExpanded,
+                            onDismissRequest = { categoryMenuExpanded = false }
+                        ) {
+                            val allSelected = categoryFilter == "ALL"
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        "All Categories (${state.expenses.size})",
+                                        fontWeight = if (allSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (allSelected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                trailingIcon = if (allSelected) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp)) }
+                                } else null,
+                                onClick = {
+                                    categoryFilter = "ALL"
+                                    categoryMenuExpanded = false
+                                }
+                            )
                             categoryCounts.forEach { (catName, count) ->
                                 val selected = categoryFilter.equals(catName, ignoreCase = true)
-                                Surface(
-                                    onClick = { categoryFilter = if (selected) "ALL" else catName },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) RoyalBlue else MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier.testTag("expense_cat_${catName.lowercase().replace(" ", "_")}")
-                                ) {
-                                    Text(
-                                        text = "$catName ($count)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "$catName ($count)",
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        categoryFilter = catName
+                                        categoryMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Updated By Dropdown Pill
+                    Box {
+                        val isUserActive = updatedByFilter != "ALL"
+                        Surface(
+                            onClick = { updatedByMenuExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isUserActive) RoyalBlue.copy(alpha = 0.11f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isUserActive) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("expense_updated_by_filter")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Person,
+                                    contentDescription = "Filter by updated user",
+                                    tint = if (isUserActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = updatedByChipText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isUserActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isUserActive) RoyalBlue else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 92.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = if (isUserActive) RoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = updatedByMenuExpanded,
+                            onDismissRequest = { updatedByMenuExpanded = false }
+                        ) {
+                            updatedByOptions.forEach { (key, label) ->
+                                val selected = key == updatedByFilter
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = label,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(15.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        updatedByFilter = key
+                                        updatedByMenuExpanded = false
+                                    }
+                                )
                             }
                         }
                     }
@@ -1591,6 +2378,7 @@ fun ExpensesScreen(
                                         statusFilter = "ALL"
                                         monthFilter = "ALL"
                                         categoryFilter = "ALL"
+                                        updatedByFilter = "ALL"
                                     },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                     modifier = Modifier.height(26.dp).testTag("expense_reset_filters")
@@ -1628,12 +2416,11 @@ fun ExpensesScreen(
                     val isChecked = exp.id in selectedExpenseIds
                     val accentColor = statusColorFor(exp.status)
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(11.dp),
                         color = if (isChecked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
                         else MaterialTheme.colorScheme.surface,
                         tonalElevation = 1.dp,
-                        shadowElevation = 1.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = selectionMode) {
@@ -1646,157 +2433,205 @@ fun ExpensesScreen(
                                 .fillMaxWidth()
                                 .height(IntrinsicSize.Min)
                         ) {
-                            // Left color-coded status accent bar (matches Sales/Purchase/Inventory cards)
+                            // Left color-coded status accent bar
                             Box(
                                 modifier = Modifier
-                                    .width(4.dp)
+                                    .width(3.5.dp)
                                     .fillMaxHeight()
                                     .background(accentColor)
                             )
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                // Header Row
+                                // Row 1: Expense # + Category | Status + Delete
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (selectionMode) {
-                                        Checkbox(
-                                            checked = isChecked,
-                                            onCheckedChange = { checked ->
-                                                selectedExpenseIds = if (checked) selectedExpenseIds + exp.id else selectedExpenseIds - exp.id
-                                            },
-                                            modifier = Modifier.size(36.dp)
-                                        )
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f).padding(end = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                                    ) {
-                                        Text(
-                                            text = "${exp.expenseNumber} • ${exp.category}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = buildString {
-                                                append(MoneyUtils.formatDateTime(exp.dateEpochMs))
-                                                if (exp.receiptRef.isNotBlank()) {
-                                                    append(" • Ref: ")
-                                                    append(exp.receiptRef)
-                                                }
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (exp.description.isNotBlank()) {
-                                            Text(
-                                                text = exp.description,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                            Checkbox(
+                                                checked = isChecked,
+                                                onCheckedChange = { checked ->
+                                                    selectedExpenseIds = if (checked) selectedExpenseIds + exp.id else selectedExpenseIds - exp.id
+                                                },
+                                                modifier = Modifier.size(28.dp).padding(end = 4.dp)
                                             )
                                         }
                                     }
+                                    Text(
+                                        text = "${exp.expenseNumber} • ${exp.category}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                    )
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         StatusPill(exp.status.replace("_", " "), accentColor)
                                         if (!selectionMode && canDeleteExpenses) {
                                             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                                                 IconButton(
                                                     onClick = { pendingDeleteIds = listOf(exp.id) },
-                                                    modifier = Modifier.size(30.dp).testTag("delete_expense_${exp.id}")
+                                                    modifier = Modifier.size(24.dp).testTag("delete_expense_${exp.id}")
                                                 ) {
-                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete Expense", tint = CrimsonAlert, modifier = Modifier.size(17.dp))
+                                                    Icon(Icons.Filled.Delete, contentDescription = "Delete Expense", tint = CrimsonAlert, modifier = Modifier.size(15.dp))
                                                 }
                                             }
                                         }
                                     }
                                 }
 
-                                // Compact Inline Amount & Method Strip (matches Sales/Purchase/Inventory)
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(7.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        InlineAmountPair(
-                                            label = "Amount:",
-                                            value = MoneyUtils.formatBdt(exp.amountPaisa, lang),
-                                            valueColor = CrimsonAlert
-                                        )
-                                        InlineAmountPair(
-                                            label = "Method:",
-                                            value = exp.paymentMethod.ifBlank { "CASH" },
-                                            valueColor = MaterialTheme.colorScheme.onSurface
-                                        )
+                                // Row 2: Ref & Description (if present)
+                                val metaNotes = buildString {
+                                    if (exp.receiptRef.isNotBlank()) {
+                                        append("Ref: ")
+                                        append(exp.receiptRef)
+                                    }
+                                    if (exp.description.isNotBlank()) {
+                                        if (isNotEmpty()) append(" • ")
+                                        append(exp.description)
                                     }
                                 }
+                                if (metaNotes.isNotBlank()) {
+                                    Text(
+                                        text = metaNotes,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
 
-                                // Compact Action Row
-                                if (!selectionMode) {
-                                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            val compactPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                                            val btnShape = RoundedCornerShape(9.dp)
-                                            if (exp.status == ExpenseStatus.SUBMITTED.name || exp.status == ExpenseStatus.DRAFT.name) {
-                                                Button(
-                                                    onClick = { onAdvanceExpense(exp.id, "APPROVE", "CASH") },
-                                                    shape = btnShape,
-                                                    contentPadding = compactPadding,
-                                                    modifier = Modifier.height(30.dp)
-                                                ) { Text("Approve", style = MaterialTheme.typography.labelMedium) }
-                                                OutlinedButton(
-                                                    onClick = { onAdvanceExpense(exp.id, "REJECT", "CASH") },
-                                                    shape = btnShape,
-                                                    contentPadding = compactPadding,
-                                                    modifier = Modifier.height(30.dp)
-                                                ) { Text("Reject", style = MaterialTheme.typography.labelMedium) }
-                                            }
-                                            if (exp.status == ExpenseStatus.APPROVED.name || exp.status == ExpenseStatus.UNPAID.name) {
-                                                Button(
-                                                    onClick = { payingExpense = exp },
-                                                    shape = btnShape,
-                                                    contentPadding = compactPadding,
-                                                    modifier = Modifier.height(30.dp)
-                                                ) { Text("Pay Expense", style = MaterialTheme.typography.labelMedium) }
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
-                                                    ExportManager.exportExpensePdfAndShare(context, state.activeShop, exp, lang).onFailure { err ->
-                                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                },
-                                                shape = btnShape,
-                                                contentPadding = compactPadding,
-                                                modifier = Modifier.height(30.dp).testTag("pdf_expense_${exp.id}")
+                                // Row 3: Paid • Due • Date
+                                val paidAmt = exp.effectivePaidPaisa()
+                                val dueAmt = exp.effectiveDuePaisa()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Paid ${MoneyUtils.formatBdt(paidAmt, lang, compact = true)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = if (paidAmt > 0L) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "Due ${MoneyUtils.formatBdt(dueAmt, lang, compact = true)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (dueAmt > 0L) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (dueAmt > 0L) CrimsonAlert else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Text(
+                                        text = "• ${MoneyUtils.formatDateTime(exp.dateEpochMs)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, lineHeight = 13.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                // Row 3: Updated By (Left) + Compact Action Buttons (Right)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                    ) {
+                                        if (exp.lastUpdatedBy.isNotBlank()) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = exp.lastUpdatedBy,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (!selectionMode) {
+                                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("PDF", style = MaterialTheme.typography.labelMedium)
+                                                val compactPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                                                val btnShape = RoundedCornerShape(7.dp)
+                                                if (exp.status == ExpenseStatus.SUBMITTED.name || exp.status == ExpenseStatus.DRAFT.name) {
+                                                    Button(
+                                                        onClick = { onAdvanceExpense(exp.id, "APPROVE", "CASH", null) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(24.dp)
+                                                    ) { Text("Approve", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
+                                                    OutlinedButton(
+                                                        onClick = { onAdvanceExpense(exp.id, "REJECT", "CASH", null) },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(24.dp)
+                                                    ) { Text("Reject", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) }
+                                                }
+                                                if (
+                                                    exp.status == ExpenseStatus.APPROVED.name ||
+                                                    exp.status == ExpenseStatus.UNPAID.name ||
+                                                    exp.status == ExpenseStatus.PARTIAL_PAID.name
+                                                ) {
+                                                    Button(
+                                                        onClick = { payingExpense = exp },
+                                                        shape = btnShape,
+                                                        contentPadding = compactPadding,
+                                                        modifier = Modifier.height(24.dp).testTag("pay_expense_${exp.id}")
+                                                    ) {
+                                                        Text(
+                                                            if (exp.status == ExpenseStatus.PARTIAL_PAID.name) "Pay Due" else "Pay",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        ExportManager.exportExpensePdfAndShare(context, state.activeShop, exp, lang).onFailure { err ->
+                                                            Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    shape = btnShape,
+                                                    contentPadding = compactPadding,
+                                                    modifier = Modifier.height(24.dp).testTag("pdf_expense_${exp.id}")
+                                                ) {
+                                                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(12.dp))
+                                                    Spacer(Modifier.width(3.dp))
+                                                    Text("PDF", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                                                }
                                             }
                                         }
                                     }
@@ -1835,82 +2670,639 @@ fun ExpensesScreen(
     }
 
     payingExpense?.let { exp ->
-        var methodCode by remember(exp.id) { mutableStateOf(paymentMethods.firstOrNull()?.code ?: "CASH") }
-        AlertDialog(
+        val alreadyPaidPaisa = exp.effectivePaidPaisa()
+        val remainingDuePaisa = exp.effectiveDuePaisa().coerceAtLeast(1L)
+        var methodCode by remember(exp.id) {
+            val initialMethod = exp.paymentMethod
+                .takeIf { code -> paymentMethods.any { it.code.equals(code, ignoreCase = true) } }
+                ?: paymentMethods.firstOrNull()?.code
+                ?: "CASH"
+            mutableStateOf(initialMethod)
+        }
+        var amountText by remember(exp.id) { mutableStateOf(MoneyUtils.paisaToEditableBdt(remainingDuePaisa)) }
+
+        val enteredPaisa = MoneyUtils.bdtToPaisa(amountText)
+        val isValidAmount = enteredPaisa in 1L..remainingDuePaisa
+        val isPartialPay = isValidAmount && enteredPaisa < remainingDuePaisa
+        val isOverDue = enteredPaisa > remainingDuePaisa
+
+        Dialog(
             onDismissRequest = { payingExpense = null },
-            title = { Text("Pay Expense — ${exp.expenseNumber}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${exp.category}: ${MoneyUtils.formatBdt(exp.amountPaisa, lang)}", style = MaterialTheme.typography.titleSmall)
-                    Text("Select Payment Method", style = MaterialTheme.typography.labelSmall)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        paymentMethods.forEach { pm ->
-                            FilterChip(selected = methodCode == pm.code, onClick = { methodCode = pm.code }, label = { Text(pm.label) })
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = 440.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(RoyalBlue.copy(alpha = 0.13f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = RoyalBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Pay Expense",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${exp.expenseNumber} • ${exp.category}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { payingExpense = null },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(19.dp))
+                        }
+                    }
+
+                    // Scrollable Body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Amount Summary Strip
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Total Bill",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        MoneyUtils.formatBdt(exp.amountPaisa, lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                                if (alreadyPaidPaisa > 0L) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            "Paid",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            MoneyUtils.formatBdt(alreadyPaidPaisa, lang),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = EmeraldSuccess,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.End
+                                ) {
+                                    Text(
+                                        "Payable Due",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        MoneyUtils.formatBdt(remainingDuePaisa, lang),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = CrimsonAlert,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        // Clean Amount Input Field (supports full or partial amount directly)
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it },
+                            label = { Text("Payment Amount (BDT)") },
+                            prefix = {
+                                Text(
+                                    "৳ ",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = RoyalBlue
+                                )
+                            },
+                            trailingIcon = {
+                                if (amountText.isNotEmpty()) {
+                                    IconButton(onClick = { amountText = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear amount", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = MonoFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            placeholder = { Text("0.00") },
+                            supportingText = if (isOverDue) {
+                                {
+                                    Text(
+                                        "Cannot exceed payable due (${MoneyUtils.formatBdt(remainingDuePaisa, lang)})",
+                                        color = CrimsonAlert
+                                    )
+                                }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            isError = isOverDue,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("expense_pay_amount_input")
+                        )
+
+                        // Payment Method Grid (All visible without horizontal scrolling)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Payment Method",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                paymentMethods.forEach { pm ->
+                                    val selected = methodCode == pm.code
+                                    Surface(
+                                        onClick = { methodCode = pm.code },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) RoyalBlue.copy(alpha = 0.14f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(
+                                            if (selected) 1.4.dp else 1.dp,
+                                            if (selected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier.testTag("expense_pay_method_${pm.code}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = RoyalBlue,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = pm.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom Action Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { payingExpense = null },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Cancel", fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            enabled = isValidAmount,
+                            onClick = {
+                                if (isValidAmount) {
+                                    onAdvanceExpense(exp.id, "PAY", methodCode, enteredPaisa)
+                                    payingExpense = null
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isPartialPay) AmberWarning else RoyalBlue
+                            ),
+                            modifier = Modifier
+                                .weight(1.5f)
+                                .height(48.dp)
+                                .testTag("confirm_expense_pay_button")
+                        ) {
+                            Text(
+                                text = if (isValidAmount) {
+                                    "Pay ${MoneyUtils.formatBdt(enteredPaisa, lang)}"
+                                } else {
+                                    "Pay Expense"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onAdvanceExpense(exp.id, "PAY", methodCode)
-                    payingExpense = null
-                }) { Text("Post Payment") }
-            },
-            dismissButton = { TextButton(onClick = { payingExpense = null }) { Text("Cancel") } }
-        )
+            }
+        }
     }
 
     if (showAddDialog) {
         var category by remember { mutableStateOf(ChartOfAccountsDefaults.EXPENSE_CATEGORIES.first()) }
         var amountText by remember { mutableStateOf("") }
+        var paymentType by remember { mutableStateOf("FULL") } // "FULL", "PARTIAL", "UNPAID"
+        var partialAmountText by remember { mutableStateOf("") }
         var method by remember { mutableStateOf(paymentMethods.firstOrNull()?.code ?: "CASH") }
         var desc by remember { mutableStateOf("") }
         var receiptRef by remember { mutableStateOf("") }
         var payNow by remember { mutableStateOf(true) }
 
-        AlertDialog(
+        val totalPaisa = MoneyUtils.bdtToPaisa(amountText)
+        val partialPaisa = MoneyUtils.bdtToPaisa(partialAmountText)
+        val partialValid = paymentType != "PARTIAL" || (totalPaisa > 0L && partialPaisa in 1L until totalPaisa)
+        val canSave = totalPaisa > 0L && partialValid
+
+        Dialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("New Shop Expense") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Category", style = MaterialTheme.typography.labelSmall)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ChartOfAccountsDefaults.EXPENSE_CATEGORIES.forEach { cat ->
-                            FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .widthIn(max = 460.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "New Shop Expense",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { showAddDialog = false },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(19.dp))
                         }
                     }
-                    OutlinedTextField(
-                        value = amountText, onValueChange = { amountText = it },
-                        label = { Text("Amount (BDT ৳)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Payment Method", style = MaterialTheme.typography.labelSmall)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        paymentMethods.forEach { pm ->
-                            FilterChip(selected = method == pm.code, onClick = { method = pm.code }, label = { Text(pm.label) })
+
+                    // Body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Category", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ChartOfAccountsDefaults.EXPENSE_CATEGORIES.forEach { cat ->
+                                FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat) })
+                            }
                         }
-                        FilterChip(selected = method == "UNPAID", onClick = { method = "UNPAID" }, label = { Text("Unpaid / Accrued") })
+
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it },
+                            label = { Text("Total Amount (BDT)") },
+                            prefix = {
+                                Text(
+                                    "৳ ",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = MonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = RoyalBlue
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("new_expense_amount_input")
+                        )
+
+                        // Clean 3-way Payment Type Segmented Control
+                        Text("Payment Option", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                val options = listOf(
+                                    Triple("FULL", "Full Paid", EmeraldSuccess),
+                                    Triple("PARTIAL", "Partial", AmberWarning),
+                                    Triple("UNPAID", "Unpaid", CrimsonAlert)
+                                )
+                                options.forEach { (key, label, activeColor) ->
+                                    val selected = paymentType == key
+                                    Surface(
+                                        onClick = {
+                                            paymentType = key
+                                            if (key == "PARTIAL" && partialAmountText.isBlank() && totalPaisa >= 200L) {
+                                                partialAmountText = MoneyUtils.paisaToEditableBdt(totalPaisa / 2L)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (selected) activeColor else Color.Transparent,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(36.dp)
+                                            .testTag(
+                                                when (key) {
+                                                    "FULL" -> "new_expense_type_full"
+                                                    "PARTIAL" -> "new_expense_type_partial"
+                                                    else -> "new_expense_type_unpaid"
+                                                }
+                                            )
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (paymentType == "PARTIAL") {
+                            OutlinedTextField(
+                                value = partialAmountText,
+                                onValueChange = { partialAmountText = it },
+                                label = { Text("Paid Now (BDT)") },
+                                prefix = {
+                                    Text(
+                                        "৳ ",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = AmberWarning
+                                    )
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                isError = partialAmountText.isNotBlank() && totalPaisa > 0L && !partialValid,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("new_expense_partial_amount_input")
+                            )
+                            if (totalPaisa >= 400L) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        "25%" to (totalPaisa / 4L),
+                                        "50%" to (totalPaisa / 2L),
+                                        "75%" to ((totalPaisa * 3L) / 4L)
+                                    ).forEach { (pctLabel, pctVal) ->
+                                        val isChosen = partialPaisa == pctVal
+                                        Surface(
+                                            onClick = { partialAmountText = MoneyUtils.paisaToEditableBdt(pctVal) },
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = if (isChosen) AmberWarning.copy(alpha = 0.16f)
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (isChosen) AmberWarning else MaterialTheme.colorScheme.outlineVariant
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = pctLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isChosen) AmberWarning else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (totalPaisa > 0L) {
+                                val rem = maxOf(0L, totalPaisa - partialPaisa)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = (if (partialValid) AmberWarning else CrimsonAlert).copy(alpha = 0.12f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (partialValid) {
+                                            "Partial Paid • Remaining Due: ${MoneyUtils.formatBdt(rem, lang)}"
+                                        } else {
+                                            "Enter amount less than ${MoneyUtils.formatBdt(totalPaisa, lang)}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFontFamily,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = if (partialValid) AmberWarning else CrimsonAlert,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (paymentType != "UNPAID") {
+                            Text("Payment Method", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                paymentMethods.forEach { pm ->
+                                    val selected = method == pm.code
+                                    Surface(
+                                        onClick = { method = pm.code },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) RoyalBlue.copy(alpha = 0.14f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        border = BorderStroke(
+                                            if (selected) 1.4.dp else 1.dp,
+                                            if (selected) RoyalBlue else MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (selected) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = RoyalBlue, modifier = Modifier.size(14.dp))
+                                            }
+                                            Text(
+                                                text = pm.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) RoyalBlue else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = desc,
+                            onValueChange = { desc = it },
+                            label = { Text("Description") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = receiptRef,
+                            onValueChange = { receiptRef = it },
+                            label = { Text("Receipt / Voucher Ref") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = payNow, onCheckedChange = { payNow = it })
+                            Text("Approve & Post Immediately (if authorized)", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = receiptRef, onValueChange = { receiptRef = it }, label = { Text("Receipt / Voucher Ref") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = payNow, onCheckedChange = { payNow = it })
-                        Text("Approve & Post Immediately (if authorized)", style = MaterialTheme.typography.bodySmall)
+
+                    // Bottom Action Bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showAddDialog = false },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Cancel", fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            enabled = canSave,
+                            onClick = {
+                                if (canSave) {
+                                    val finalMethod = if (paymentType == "UNPAID") "UNPAID" else method
+                                    val initialPaid = when (paymentType) {
+                                        "UNPAID" -> 0L
+                                        "PARTIAL" -> partialPaisa
+                                        else -> totalPaisa
+                                    }
+                                    onCreateExpense(category, desc, totalPaisa, finalMethod, receiptRef, payNow, initialPaid)
+                                    showAddDialog = false
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .height(48.dp)
+                                .testTag("save_expense_button")
+                        ) {
+                            Text("Save Expense", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val amt = MoneyUtils.bdtToPaisa(amountText)
-                    if (amt > 0L) {
-                        onCreateExpense(category, desc, amt, method, receiptRef, payNow)
-                        showAddDialog = false
-                    }
-                }) { Text("Save Expense") }
-            },
-            dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
-        )
+            }
+        }
     }
 }
 

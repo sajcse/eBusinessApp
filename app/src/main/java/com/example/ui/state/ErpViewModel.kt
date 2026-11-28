@@ -26,23 +26,31 @@ import com.example.domain.AppLanguage
 import com.example.domain.ChartOfAccountsDefaults
 import com.example.domain.DashboardPeriod
 import com.example.domain.ExpenseStatus
+import com.example.domain.FinancialStatementEngine
 import com.example.domain.InventoryEngine
 import com.example.domain.MoneyUtils
+import com.example.domain.PasswordHasher
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
 import com.example.domain.PurchaseStatus
 import com.example.domain.SaleStatus
+import com.example.domain.StaffLoginResult
 import com.example.domain.UserRole
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -61,6 +69,11 @@ class ErpViewModel(
 
     private var observedShopId: String? = null
     private val shopListenerJobs = mutableListOf<Job>()
+    private var profileListenerJob: Job? = null
+    private var shopsListenerJob: Job? = null
+    private var analyticsJob: Job? = null
+    private var hadUserProfile: Boolean = false
+    private var selfDeletingAccount: Boolean = false
 
     init {
         if (demoSandbox != null) {
@@ -70,9 +83,33 @@ class ErpViewModel(
         }
     }
 
+    fun stopAllListeners() {
+        shopListenerJobs.forEach { it.cancel() }
+        shopListenerJobs.clear()
+        profileListenerJob?.cancel()
+        profileListenerJob = null
+        shopsListenerJob?.cancel()
+        shopsListenerJob = null
+        analyticsJob?.cancel()
+        analyticsJob = null
+        observedShopId = null
+    }
+
+    override fun onCleared() {
+        stopAllListeners()
+        super.onCleared()
+    }
+
+    private fun syncActiveActor(state: ErpUiState = _uiState.value) {
+        val actorName = state.activeUserDisplayName
+        baseRepo?.setActiveActorName(actorName)
+        demoSandbox?.setActiveActorName(actorName)
+    }
+
     private fun syncDemoState() {
         val sandbox = demoSandbox ?: return
         _uiState.update { prev -> recomputeAnalytics(sandbox.snapshot(prev)) }
+        syncActiveActor()
     }
 
     private fun bootstrapAndObserve() {
@@ -89,39 +126,68 @@ class ErpViewModel(
             }
 
             // Observe UserProfile
-            launch {
+            profileListenerJob?.cancel()
+            profileListenerJob = launch {
                 repo.observeUserProfile(currentUserId)
                     .catch { handleStreamError("profile", it) }
                     .collect { profile ->
                         if (profile != null) {
-                            val role = UserRole.fromRaw(profile.activeRole)
+                            hadUserProfile = true
+                            val profileRole = UserRole.fromRaw(profile.activeRole)
                             val lang = AppLanguage.fromRaw(profile.language)
-                            _uiState.update {
-                                it.copy(
+                            _uiState.update { prev ->
+                                val effectiveRole = prev.activeStaffMember?.let { UserRole.fromRaw(it.role) } ?: profileRole
+                                prev.copy(
                                     userProfile = profile,
-                                    activeRole = role,
+                                    activeRole = effectiveRole,
                                     language = lang,
                                     darkMode = profile.darkMode
                                 )
                             }
+                            syncActiveActor()
                             if (profile.activeShopId.isNotBlank() && profile.activeShopId != observedShopId) {
                                 attachShopStreams(profile.activeShopId)
                             }
+                        } else if (hadUserProfile && !selfDeletingAccount) {
+                            _uiState.update { it.copy(workspaceDeletedExternally = true) }
                         }
                     }
             }
 
             // Observe Shops
-            launch {
+            shopsListenerJob?.cancel()
+            shopsListenerJob = launch {
                 repo.observeShops(currentUserId)
                     .catch { handleStreamError("shops", it) }
                     .collect { shops ->
                         val activeId = _uiState.value.userProfile?.activeShopId?.ifBlank { observedShopId } ?: observedShopId
                         val currentShop = shops.firstOrNull { it.id == activeId } ?: shops.firstOrNull() ?: Shop()
                         _uiState.update {
-                            recomputeAnalytics(it.copy(shops = shops, activeShop = currentShop, loading = false))
+                            it.copy(shops = shops, activeShop = currentShop, loading = false)
                         }
                     }
+            }
+        }
+    }
+
+    private fun scheduleAnalyticsRecompute(debounceMs: Long = 24L) {
+        analyticsJob?.cancel()
+        analyticsJob = viewModelScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            val snapshot = _uiState.value
+            val computed = withContext(Dispatchers.Default) {
+                computeAnalyticsPayload(snapshot)
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    kpis = computed.kpis,
+                    dailySalesTrend = computed.dailyTrend,
+                    purchaseVsSales = computed.dailyTrend,
+                    expensesByCategory = computed.expByCat,
+                    topSellingProducts = computed.topProducts,
+                    topCustomers = computed.topCustomers,
+                    statements = computed.statements
+                )
             }
         }
     }
@@ -129,54 +195,139 @@ class ErpViewModel(
     private fun attachShopStreams(shopId: String) {
         val repo = baseRepo ?: return
         if (observedShopId == shopId) return
+        val isSwitchingShops = observedShopId != null
         shopListenerJobs.forEach { it.cancel() }
         shopListenerJobs.clear()
+        analyticsJob?.cancel()
         observedShopId = shopId
 
-        fun <T> launchStream(tag: String, flow: kotlinx.coroutines.flow.Flow<List<T>>, onData: (ErpUiState, List<T>) -> ErpUiState) {
+        // Immediately clear previous shop's transactions, lists, and analytics so a newly created
+        // or switched shop always opens cleanly without stale data flashing from another shop.
+        if (isSwitchingShops) {
+            _uiState.update { prev ->
+                val targetShop = prev.shops.firstOrNull { it.id == shopId } ?: prev.activeShop
+                prev.withProducts(emptyList())
+                    .withContacts(emptyList())
+                    .copy(
+                        activeShop = targetShop,
+                        categories = emptyList(),
+                        stockMovements = emptyList(),
+                        sales = emptyList(),
+                        purchases = emptyList(),
+                        payments = emptyList(),
+                        expenses = emptyList(),
+                        accounts = emptyList(),
+                        journalEntries = emptyList(),
+                        auditLogs = emptyList(),
+                        staff = emptyList(),
+                        kpis = DashboardKpis(),
+                        dailySalesTrend = emptyList(),
+                        purchaseVsSales = emptyList(),
+                        expensesByCategory = emptyList(),
+                        topSellingProducts = emptyList(),
+                        topCustomers = emptyList(),
+                        statements = FinancialStatements()
+                    )
+            }
+        }
+
+        fun <T> launchStream(
+            tag: String,
+            flow: kotlinx.coroutines.flow.Flow<List<T>>,
+            affectsAnalytics: Boolean,
+            transformList: (List<T>) -> List<T>,
+            onData: (ErpUiState, List<T>) -> ErpUiState
+        ) {
             shopListenerJobs += viewModelScope.launch {
-                flow.catch { handleStreamError(tag, it) }
-                    .collect { list ->
-                        _uiState.update { state -> recomputeAnalytics(onData(state, list).copy(loading = false, errorMessage = null)) }
+                flow
+                    .map(transformList)
+                    .flowOn(Dispatchers.Default)
+                    .catch { handleStreamError(tag, it) }
+                    .collect { sortedList ->
+                        _uiState.update { state -> onData(state, sortedList).copy(loading = false, errorMessage = null) }
+                        if (affectsAnalytics) {
+                            scheduleAnalyticsRecompute()
+                        }
                     }
             }
         }
 
-        launchStream("products", repo.observeProducts(currentUserId, shopId)) { s, list ->
-            s.copy(products = list.sortedBy { it.name.lowercase() })
-        }
-        launchStream("categories", repo.observeCategories(currentUserId, shopId)) { s, list ->
-            s.copy(categories = list.sortedBy { it.name.lowercase() })
-        }
-        launchStream("movements", repo.observeStockMovements(currentUserId, shopId)) { s, list ->
-            s.copy(stockMovements = list.sortedByDescending { it.dateEpochMs })
-        }
-        launchStream("contacts", repo.observeContacts(currentUserId, shopId)) { s, list ->
-            s.copy(contacts = list.sortedBy { it.name.lowercase() })
-        }
-        launchStream("sales", repo.observeSales(currentUserId, shopId)) { s, list ->
-            s.copy(sales = list.sortedByDescending { it.dateEpochMs })
-        }
-        launchStream("purchases", repo.observePurchases(currentUserId, shopId)) { s, list ->
-            s.copy(purchases = list.sortedByDescending { it.dateEpochMs })
-        }
-        launchStream("payments", repo.observePayments(currentUserId, shopId)) { s, list ->
-            s.copy(payments = list.sortedByDescending { it.dateEpochMs })
-        }
-        launchStream("expenses", repo.observeExpenses(currentUserId, shopId)) { s, list ->
-            s.copy(expenses = list.sortedByDescending { it.dateEpochMs })
-        }
-        launchStream("accounts", repo.observeAccounts(currentUserId, shopId)) { s, list ->
-            s.copy(accounts = list.sortedBy { it.code })
-        }
-        launchStream("journals", repo.observeJournalEntries(currentUserId, shopId)) { s, list ->
-            s.copy(journalEntries = list.sortedByDescending { it.dateEpochMs })
-        }
-        launchStream("audit_logs", repo.observeAuditLogs(currentUserId, shopId)) { s, list ->
-            s.copy(auditLogs = list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L })
-        }
-        launchStream("staff", repo.observeStaff(currentUserId, shopId)) { s, list ->
-            s.copy(staff = list.sortedBy { it.name.lowercase() })
+        launchStream("products", repo.observeProducts(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedBy { it.name.lowercase() } }
+        ) { s, list -> s.withProducts(list) }
+
+        launchStream("categories", repo.observeCategories(currentUserId, shopId), affectsAnalytics = false,
+            transformList = { list -> list.sortedBy { it.name.lowercase() } }
+        ) { s, list -> s.copy(categories = list) }
+
+        launchStream("movements", repo.observeStockMovements(currentUserId, shopId), affectsAnalytics = false,
+            transformList = { list -> list.sortedByDescending { it.dateEpochMs } }
+        ) { s, list -> s.copy(stockMovements = list) }
+
+        launchStream("contacts", repo.observeContacts(currentUserId, shopId), affectsAnalytics = false,
+            transformList = { list -> list.sortedBy { it.name.lowercase() } }
+        ) { s, list -> s.withContacts(list) }
+
+        launchStream("sales", repo.observeSales(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedByDescending { it.dateEpochMs } }
+        ) { s, list -> s.copy(sales = list) }
+
+        launchStream("purchases", repo.observePurchases(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedByDescending { it.dateEpochMs } }
+        ) { s, list -> s.copy(purchases = list) }
+
+        launchStream("payments", repo.observePayments(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedByDescending { it.dateEpochMs } }
+        ) { s, list -> s.copy(payments = list) }
+
+        launchStream("expenses", repo.observeExpenses(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedByDescending { it.dateEpochMs } }
+        ) { s, list -> s.copy(expenses = list) }
+
+        launchStream("accounts", repo.observeAccounts(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedBy { it.code } }
+        ) { s, list -> s.copy(accounts = list) }
+
+        launchStream("journals", repo.observeJournalEntries(currentUserId, shopId), affectsAnalytics = true,
+            transformList = { list -> list.sortedByDescending { it.dateEpochMs } }
+        ) { s, list -> s.copy(journalEntries = list) }
+
+        launchStream("audit_logs", repo.observeAuditLogs(currentUserId, shopId), affectsAnalytics = false,
+            transformList = { list -> list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L } }
+        ) { s, list -> s.copy(auditLogs = list) }
+
+        launchStream("staff", repo.observeStaff(currentUserId, shopId), affectsAnalytics = false,
+            transformList = { list -> list.sortedBy { it.name.lowercase() } }
+        ) { s, sorted ->
+            val currentStaff = s.activeStaffMember
+            if (currentStaff != null) {
+                val updated = sorted.firstOrNull { it.id == currentStaff.id }
+                val passwordChanged = updated != null &&
+                    currentStaff.passwordHash.isNotBlank() &&
+                    updated.passwordHash != currentStaff.passwordHash
+                if (updated == null || !updated.active || passwordChanged) {
+                    val reason = when {
+                        updated == null -> "Your staff account was deleted from Firebase. Please sign in with an active account."
+                        !updated.active -> "Your staff account was deactivated. Contact your Shop Admin."
+                        else -> "Your password was updated. Please sign in again with your new password."
+                    }
+                    s.copy(
+                        staff = sorted,
+                        activeStaffMember = null,
+                        isStaffSessionLocked = true,
+                        sessionLockReason = reason,
+                        snackbarMessage = reason
+                    )
+                } else {
+                    s.copy(
+                        staff = sorted,
+                        activeStaffMember = updated,
+                        activeRole = UserRole.fromRaw(updated.role)
+                    ).also { syncActiveActor(it) }
+                }
+            } else {
+                s.copy(staff = sorted).also { syncActiveActor(it) }
+            }
         }
     }
 
@@ -187,21 +338,27 @@ class ErpViewModel(
         if (firestoreError == null && error is CancellationException) throw error
         val rootError = firestoreError ?: error
         Log.w(TAG, "Error observing $streamName", rootError)
+        val shouldRevalidateAuth = firestoreError != null &&
+            (firestoreError.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                firestoreError.code == FirebaseFirestoreException.Code.UNAUTHENTICATED)
         _uiState.update {
-            it.copy(loading = false, errorMessage = rootError.message ?: "Error syncing $streamName")
+            it.copy(
+                loading = false,
+                errorMessage = rootError.message ?: "Error syncing $streamName",
+                authRevalidationNonce = if (shouldRevalidateAuth) it.authRevalidationNonce + 1 else it.authRevalidationNonce
+            )
         }
     }
 
     fun selectPeriod(period: DashboardPeriod, customStart: Long? = null, customEnd: Long? = null) {
         _uiState.update { state ->
-            recomputeAnalytics(
-                state.copy(
-                    selectedPeriod = period,
-                    customStartMs = customStart ?: state.customStartMs,
-                    customEndMs = customEnd ?: state.customEndMs
-                )
+            state.copy(
+                selectedPeriod = period,
+                customStartMs = customStart ?: state.customStartMs,
+                customEndMs = customEnd ?: state.customEndMs
             )
         }
+        scheduleAnalyticsRecompute(debounceMs = 0L)
     }
 
     fun refreshWorkspace() {
@@ -216,8 +373,9 @@ class ErpViewModel(
                     attachShopStreams(activeId)
                 }
             }
-            delay(450L)
-            _uiState.update { recomputeAnalytics(it.copy(refreshing = false)) }
+            delay(120L)
+            _uiState.update { it.copy(refreshing = false) }
+            scheduleAnalyticsRecompute(debounceMs = 0L)
         }
     }
 
@@ -231,6 +389,7 @@ class ErpViewModel(
 
     private fun runAction(successMessage: String, block: suspend () -> Result<Any>) {
         viewModelScope.launch {
+            syncActiveActor()
             val res = block()
             res.onSuccess {
                 if (isDemo) syncDemoState()
@@ -302,11 +461,12 @@ class ErpViewModel(
         bankPaidPaisa: Long,
         mfsPaidPaisa: Long,
         note: String,
-        locationName: String = _uiState.value.activeShop.effectiveLocations().firstOrNull() ?: "Main Store",
+        locationName: String = _uiState.value.activeShop.effectiveLocations().firstOrNull() ?: "Main Warehouse",
         customPayments: List<Pair<String, Long>> = emptyList(),
         referenceNumber: String = ""
     ) {
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.createSale(
                 saleMode, customerId, customerName, lines, applyVat,
@@ -350,6 +510,7 @@ class ErpViewModel(
     fun deleteSales(saleIds: List<String>, reason: String = "") {
         if (saleIds.isEmpty()) return
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.deleteSales(saleIds, reason)
                 ?: tradeRepo!!.deleteSales(s.activeShop, s.activeRole, saleIds, reason)
@@ -370,9 +531,10 @@ class ErpViewModel(
         lines: List<ErpTradeRepository.PurchaseLineInput>,
         applyVat: Boolean,
         note: String,
-        locationName: String = _uiState.value.activeShop.effectiveLocations().firstOrNull() ?: "Main Store"
+        locationName: String = _uiState.value.activeShop.effectiveLocations().firstOrNull() ?: "Main Warehouse"
     ) {
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.createPurchaseOrder(vendorId, vendorName, lines, applyVat, note, locationName)
                 ?: tradeRepo!!.createPurchaseOrder(s.activeShop, s.activeRole, vendorId, vendorName, lines, applyVat, note, locationName)
@@ -398,6 +560,7 @@ class ErpViewModel(
     fun deletePurchases(purchaseIds: List<String>, reason: String = "") {
         if (purchaseIds.isEmpty()) return
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.deletePurchases(purchaseIds, reason)
                 ?: tradeRepo!!.deletePurchases(s.activeShop, s.activeRole, purchaseIds, reason)
@@ -469,18 +632,24 @@ class ErpViewModel(
         amountPaisa: Long,
         paymentMethod: String,
         receiptRef: String,
-        payNow: Boolean
+        payNow: Boolean,
+        initialPaidPaisa: Long? = null
     ) = runAction("Expense recorded") {
         val s = _uiState.value
-        demoSandbox?.createExpense(category, description, amountPaisa, paymentMethod, receiptRef, payNow)
-            ?: financeRepo!!.createExpense(s.activeShop, s.activeRole, category, description, amountPaisa, paymentMethod, receiptRef, payNow)
+        demoSandbox?.createExpense(category, description, amountPaisa, paymentMethod, receiptRef, payNow, initialPaidPaisa)
+            ?: financeRepo!!.createExpense(s.activeShop, s.activeRole, category, description, amountPaisa, paymentMethod, receiptRef, payNow, initialPaidPaisa)
     }
 
-    fun advanceExpense(expenseId: String, action: String, methodCode: String = "CASH") =
-        runAction("Expense $action completed") {
+    fun advanceExpense(
+        expenseId: String,
+        action: String,
+        methodCode: String = "CASH",
+        payAmountPaisa: Long? = null
+    ) =
+        runAction(if (action == "PAY") "Expense payment posted" else "Expense $action completed") {
             val s = _uiState.value
-            demoSandbox?.advanceExpense(expenseId, action, methodCode)
-                ?: financeRepo!!.advanceExpense(s.activeShop, s.activeRole, expenseId, action, methodCode)
+            demoSandbox?.advanceExpense(expenseId, action, methodCode, payAmountPaisa)
+                ?: financeRepo!!.advanceExpense(s.activeShop, s.activeRole, expenseId, action, methodCode, payAmountPaisa)
         }
 
     fun updateExpense(
@@ -498,6 +667,7 @@ class ErpViewModel(
     fun deleteExpenses(expenseIds: List<String>, reason: String = "") {
         if (expenseIds.isEmpty()) return
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.deleteExpenses(expenseIds, reason)
                 ?: financeRepo!!.deleteExpenses(s.activeShop, s.activeRole, expenseIds, reason)
@@ -526,6 +696,7 @@ class ErpViewModel(
     fun deleteJournalEntries(entryIds: List<String>, reason: String = "") {
         if (entryIds.isEmpty()) return
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.deleteJournalEntries(entryIds, reason)
                 ?: financeRepo!!.deleteJournalEntries(s.activeShop, s.activeRole, entryIds, reason)
@@ -541,6 +712,7 @@ class ErpViewModel(
     fun deletePayments(paymentIds: List<String>) {
         if (paymentIds.isEmpty()) return
         viewModelScope.launch {
+            syncActiveActor()
             val s = _uiState.value
             val res = demoSandbox?.deletePayments(paymentIds)
                 ?: financeRepo!!.deletePayments(s.activeShop, s.activeRole, paymentIds)
@@ -612,27 +784,55 @@ class ErpViewModel(
             ?: financeRepo!!.removeLocation(s.activeShop, s.activeRole, locationName)
     }
 
-    fun deleteAccountPermanently(onDeleted: () -> Unit) {
+    fun deleteAccountPermanently(
+        reauthenticateIfNeeded: (suspend () -> Result<Unit>)? = null,
+        onBeforeDelete: () -> Unit = {},
+        onDeleteFailed: () -> Unit = {},
+        onDeleted: suspend () -> Unit
+    ) {
         val s = _uiState.value
+        if (s.isDeletingAccount) return
         if (!PermissionGuard.hasPermission(s.activeRole, Permission.DELETE_CLIENT_ACCOUNT, s.activeShop.rolePermissions)) {
             showSnackbar("Access denied: ${s.activeRole.label} lacks '${Permission.DELETE_CLIENT_ACCOUNT.label}' permission.")
             return
         }
         if (isDemo) {
-            onDeleted()
+            viewModelScope.launch { onDeleted() }
             return
         }
         viewModelScope.launch {
+            selfDeletingAccount = true
+            _uiState.update { it.copy(isDeletingAccount = true) }
+            onBeforeDelete()
+
+            // Cancel all live Firestore listeners so partial deletes never emit transient UI states
+            val prevShopId = observedShopId
             shopListenerJobs.forEach { it.cancel() }
             shopListenerJobs.clear()
-            val res = financeRepo!!.deleteUserAccountPermanently(s.activeShop, s.activeRole)
-            res.onSuccess {
-                onDeleted()
-            }.onFailure { err ->
-                // Re-attach streams if deletion failed (e.g., recent login required)
-                val shopId = observedShopId
+            profileListenerJob?.cancel()
+            shopsListenerJob?.cancel()
+
+            val res = withContext(NonCancellable) {
+                val deleteResult = financeRepo!!.deleteUserAccountPermanently(
+                    shop = s.activeShop,
+                    role = s.activeRole,
+                    reauthenticateIfNeeded = reauthenticateIfNeeded
+                )
+                if (deleteResult.isSuccess) {
+                    onDeleted()
+                }
+                deleteResult
+            }
+            res.onFailure { err ->
+                selfDeletingAccount = false
+                _uiState.update { it.copy(isDeletingAccount = false) }
+                onDeleteFailed()
+                // Re-attach streams cleanly if deletion was cancelled or failed
                 observedShopId = null
-                if (!shopId.isNullOrBlank()) attachShopStreams(shopId)
+                if (!prevShopId.isNullOrBlank()) {
+                    attachShopStreams(prevShopId)
+                }
+                bootstrapAndObserve()
                 showSnackbar(err.localizedMessage ?: "Account deletion failed")
             }
         }
@@ -652,6 +852,53 @@ class ErpViewModel(
         demoSandbox?.switchRole(role) ?: financeRepo!!.updateUserPreferences(activeRole = role)
     }
 
+    suspend fun loginWithShopCredentials(identifier: String, password: String): String? {
+        val staffSnapshot = _uiState.value.staff
+        val result = withContext(Dispatchers.Default) {
+            PasswordHasher.authenticateStaff(staffSnapshot, identifier, password)
+        }
+        return when (result) {
+            is StaffLoginResult.Success -> {
+                val member = result.member
+                val memberRole = UserRole.fromRaw(member.role)
+                demoSandbox?.switchRole(memberRole)
+                _uiState.update {
+                    it.copy(
+                        activeStaffMember = member,
+                        activeRole = memberRole,
+                        isStaffSessionLocked = false,
+                        sessionLockReason = null,
+                        snackbarMessage = "Signed in as ${member.name} (${memberRole.label})"
+                    )
+                }
+                syncActiveActor()
+                null
+            }
+            is StaffLoginResult.Error -> result.message
+        }
+    }
+
+    fun lockSessionForUserSwitch() {
+        _uiState.update {
+            it.copy(isStaffSessionLocked = true, sessionLockReason = null)
+        }
+    }
+
+    fun resumeAsGoogleOwner() {
+        val profileRole = _uiState.value.userProfile?.activeRole?.let { UserRole.fromRaw(it) } ?: UserRole.ADMIN
+        demoSandbox?.switchRole(UserRole.ADMIN)
+        _uiState.update {
+            it.copy(
+                activeStaffMember = null,
+                activeRole = if (isDemo) UserRole.ADMIN else profileRole,
+                isStaffSessionLocked = false,
+                sessionLockReason = null,
+                snackbarMessage = "Signed in as Shop Owner"
+            )
+        }
+        syncActiveActor()
+    }
+
     fun switchShop(shopId: String) = runAction("Switched active shop") {
         demoSandbox?.switchShop(shopId) ?: financeRepo!!.updateUserPreferences(activeShopId = shopId)
     }
@@ -660,6 +907,17 @@ class ErpViewModel(
         val s = _uiState.value
         demoSandbox?.createShop(name, address, phone)
             ?: financeRepo!!.createAdditionalShop(s.activeRole, name, address, phone, s.activeShop.rolePermissions)
+    }
+
+    fun deleteShop(shopId: String) = runAction("Shop deleted") {
+        val s = _uiState.value
+        if (s.shops.size <= 1) {
+            return@runAction Result.failure(
+                IllegalStateException("Minimum 1 shop is required. Create another shop before deleting this one.")
+            )
+        }
+        demoSandbox?.deleteShop(shopId)
+            ?: financeRepo!!.deleteShop(shopId, s.activeRole, s.activeShop.rolePermissions)
     }
 
     fun updateShopSettings(
@@ -697,11 +955,26 @@ class ErpViewModel(
             ?: financeRepo!!.resetRolePermissions(s.activeShop, s.activeRole)
     }
 
-    fun addStaffMember(name: String, email: String, phone: String, staffRole: UserRole) =
+    fun addStaffMember(name: String, email: String, phone: String, staffRole: UserRole, initialPassword: String = "") =
         runAction("Staff member added") {
             val s = _uiState.value
-            demoSandbox?.addStaff(name, email, phone, staffRole)
-                ?: financeRepo!!.addStaffMember(s.activeShop.id, s.activeRole, name, email, phone, staffRole, s.activeShop.rolePermissions)
+            val sandbox = demoSandbox
+            if (sandbox != null) {
+                withContext(Dispatchers.Default) { sandbox.addStaff(name, email, phone, staffRole, initialPassword) }
+            } else {
+                financeRepo!!.addStaffMember(s.activeShop.id, s.activeRole, name, email, phone, staffRole, s.activeShop.rolePermissions, initialPassword)
+            }
+        }
+
+    fun changeStaffPassword(staffId: String, staffName: String, newPassword: String) =
+        runAction("Password updated for $staffName") {
+            val s = _uiState.value
+            val sandbox = demoSandbox
+            if (sandbox != null) {
+                withContext(Dispatchers.Default) { sandbox.changeStaffPassword(staffId, staffName, newPassword) }
+            } else {
+                financeRepo!!.changeStaffPassword(s.activeShop.id, s.activeRole, staffId, staffName, newPassword, s.activeShop.rolePermissions)
+            }
         }
 
     fun updateStaffMember(
@@ -767,89 +1040,80 @@ class ErpViewModel(
 
     // --- LIVE ANALYTICS & FINANCIAL STATEMENTS ENGINE ---
 
+    private data class AnalyticsPayload(
+        val kpis: DashboardKpis,
+        val dailyTrend: List<ChartBucket>,
+        val expByCat: List<ChartBucket>,
+        val topProducts: List<TopProductStat>,
+        val topCustomers: List<TopCustomerStat>,
+        val statements: FinancialStatements
+    )
+
     private fun recomputeAnalytics(state: ErpUiState): ErpUiState {
+        val computed = computeAnalyticsPayload(state)
+        return state.copy(
+            kpis = computed.kpis,
+            dailySalesTrend = computed.dailyTrend,
+            purchaseVsSales = computed.dailyTrend,
+            expensesByCategory = computed.expByCat,
+            topSellingProducts = computed.topProducts,
+            topCustomers = computed.topCustomers,
+            statements = computed.statements
+        )
+    }
+
+    private fun computeAnalyticsPayload(state: ErpUiState): AnalyticsPayload {
+        val nowMs = System.currentTimeMillis()
         val (startMs, endMs) = MoneyUtils.dateRangeForPeriod(
             state.selectedPeriod,
+            nowMs = nowMs,
             customStartMs = state.customStartMs,
             customEndMs = state.customEndMs
         )
 
-        val activeSales = state.sales.filter {
-            it.status != SaleStatus.DRAFT.name &&
-                it.status != SaleStatus.CANCELLED.name &&
-                it.status != SaleStatus.RETURNED.name
+        // Compute start of the 7-day rolling window once (zero Calendar.clone calls)
+        val cal = Calendar.getInstance(MoneyUtils.DHAKA_TZ).apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, -6)
         }
-        val periodSales = activeSales.filter { it.dateEpochMs in startMs..endMs }
+        val firstDayStartMs = cal.timeInMillis
+        val sevenDayEndMs = firstDayStartMs + 7L * 86_400_000L
+        val dailySales = LongArray(7)
+        val dailyPurchases = LongArray(7)
 
-        val activePurchases = state.purchases.filter {
-            it.status != PurchaseStatus.DRAFT.name &&
-                it.status != PurchaseStatus.CANCELLED.name &&
-                it.status != PurchaseStatus.RETURNED.name
-        }
-        val periodPurchases = activePurchases.filter { it.dateEpochMs in startMs..endMs }
-
-        val postedExpenses = state.expenses.filter {
-            it.status == ExpenseStatus.PAID.name || it.status == ExpenseStatus.UNPAID.name
-        }
-        val periodExpenses = postedExpenses.filter { it.dateEpochMs in startMs..endMs }
-
-        val periodPayments = state.payments.filter { it.dateEpochMs in startMs..endMs }
-        val periodCollections = periodPayments.filter { it.direction == "CUSTOMER_RECEIPT" }.sumOf { it.amountPaisa }
-        val periodVendorPaid = periodPayments.filter { it.direction == "VENDOR_PAYMENT" }.sumOf { it.amountPaisa }
-
-        val acctByCode = state.accounts.associateBy { it.code }
-        val cashBal = acctByCode[ChartOfAccountsDefaults.CASH]?.balancePaisa ?: 0L
-        val bankBal = acctByCode[ChartOfAccountsDefaults.BANK]?.balancePaisa ?: 0L
-        val mfsBal = acctByCode[ChartOfAccountsDefaults.MFS]?.balancePaisa ?: 0L
-        val arBal = acctByCode[ChartOfAccountsDefaults.AR]?.balancePaisa ?: 0L
-        val apBal = acctByCode[ChartOfAccountsDefaults.AP]?.balancePaisa ?: 0L
-
-        val totalInventoryVal = state.products.sumOf { InventoryEngine.computeValuationPaisa(it.currentStock, it.costPricePaisa) }
-        val lowStockCount = state.products.count { it.status == "ACTIVE" && it.currentStock <= it.minStock }
-        val periodSalesTotal = periodSales.sumOf { it.totalPaisa }
-        val periodNetSales = periodSales.sumOf { it.subtotalPaisa - it.discountPaisa }
-        val periodCogs = periodSales.sumOf { it.cogsPaisa }
-
-        val kpis = DashboardKpis(
-            periodSalesPaisa = periodSalesTotal,
-            periodPurchasePaisa = periodPurchases.sumOf { it.totalPaisa },
-            periodExpensesPaisa = periodExpenses.sumOf { it.amountPaisa },
-            periodCollectionsPaisa = periodCollections,
-            periodPaymentsPaisa = periodVendorPaid,
-            cashBalancePaisa = cashBal,
-            bankAndMfsBalancePaisa = bankBal + mfsBal,
-            customerReceivablesPaisa = arBal,
-            vendorPayablesPaisa = apBal,
-            totalInventoryValuePaisa = totalInventoryVal,
-            lowStockCount = lowStockCount,
-            estimatedGrossProfitPaisa = periodNetSales - periodCogs
-        )
-
-        // Daily Sales Trend (last 7 days)
-        val cal = Calendar.getInstance(MoneyUtils.DHAKA_TZ)
-        val dailyTrend = (6 downTo 0).map { offset ->
-            val dayCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
-            dayCal.set(Calendar.HOUR_OF_DAY, 0); dayCal.set(Calendar.MINUTE, 0); dayCal.set(Calendar.SECOND, 0); dayCal.set(Calendar.MILLISECOND, 0)
-            val dStart = dayCal.timeInMillis
-            val dEnd = dStart + 86_400_000L - 1L
-            val daySales = activeSales.filter { it.dateEpochMs in dStart..dEnd }.sumOf { it.totalPaisa }
-            val dayPurchases = activePurchases.filter { it.dateEpochMs in dStart..dEnd }.sumOf { it.totalPaisa }
-            ChartBucket(
-                label = MoneyUtils.formatDate(dStart, "dd MMM"),
-                primaryValue = daySales,
-                secondaryValue = dayPurchases
+        // Single pass over sales: period totals + 7-day buckets + top products (by units) + top 10 customers (by sales)
+        var periodSalesTotal = 0L
+        var periodNetSales = 0L
+        var periodCogs = 0L
+        val topMap = HashMap<String, TopProductStat>(32)
+        val customerMap = HashMap<String, TopCustomerStat>(32)
+        for (sale in state.sales) {
+            val st = sale.status
+            if (st == SaleStatus.DRAFT.name || st == SaleStatus.CANCELLED.name || st == SaleStatus.RETURNED.name) continue
+            val ts = sale.dateEpochMs
+            if (ts in startMs..endMs) {
+                periodSalesTotal += sale.totalPaisa
+                periodNetSales += (sale.subtotalPaisa - sale.discountPaisa)
+                periodCogs += sale.cogsPaisa
+            }
+            if (ts in firstDayStartMs until sevenDayEndMs) {
+                val bucket = ((ts - firstDayStartMs) / 86_400_000L).toInt()
+                if (bucket in 0..6) dailySales[bucket] += sale.totalPaisa
+            }
+            val custName = sale.customerName.trim().ifBlank { "Walk-in Customer" }
+            val custKey = sale.customerId.trim().ifBlank { "name:${custName.lowercase()}" }
+            val prevCust = customerMap[custKey]
+            customerMap[custKey] = TopCustomerStat(
+                customerKey = custKey,
+                customerName = prevCust?.customerName ?: custName,
+                orderCount = (prevCust?.orderCount ?: 0) + 1,
+                totalSalesPaisa = (prevCust?.totalSalesPaisa ?: 0L) + sale.totalPaisa,
+                duePaisa = (prevCust?.duePaisa ?: 0L) + sale.duePaisa
             )
-        }
-
-        // Expenses by Category
-        val expByCat = postedExpenses
-            .groupBy { it.category }
-            .map { (cat, list) -> ChartBucket(label = cat, primaryValue = list.sumOf { it.amountPaisa }) }
-            .sortedByDescending { it.primaryValue }
-
-        // Top Selling Products
-        val topMap = mutableMapOf<String, TopProductStat>()
-        for (sale in activeSales) {
             for (line in sale.lines) {
                 val prev = topMap[line.productId]
                 val lineProfit = line.lineTotalPaisa - (line.quantity * line.unitCostPaisa)
@@ -862,59 +1126,112 @@ class ErpViewModel(
                 )
             }
         }
-        val topProducts = topMap.values.sortedByDescending { it.revenuePaisa }.take(6)
+        val topProducts = topMap.values
+            .sortedWith(compareByDescending<TopProductStat> { it.unitsSold }.thenByDescending { it.revenuePaisa })
+            .take(6)
+        val topCustomers = customerMap.values
+            .sortedWith(compareByDescending<TopCustomerStat> { it.totalSalesPaisa }.thenByDescending { it.orderCount })
+            .take(10)
 
-        // Financial Statements directly from Chart of Accounts
-        var tbDebit = 0L
-        var tbCredit = 0L
-        for (acct in state.accounts) {
-            val type = AccountType.fromRaw(acct.accountType)
-            if (type.debitNormal) {
-                if (acct.balancePaisa >= 0L) tbDebit += acct.balancePaisa else tbCredit += -acct.balancePaisa
-            } else {
-                if (acct.balancePaisa >= 0L) tbCredit += acct.balancePaisa else tbDebit += -acct.balancePaisa
+        // Single pass over purchases: period total + 7-day buckets
+        var periodPurchaseTotal = 0L
+        for (po in state.purchases) {
+            val st = po.status
+            if (st == PurchaseStatus.DRAFT.name || st == PurchaseStatus.CANCELLED.name || st == PurchaseStatus.RETURNED.name) continue
+            val ts = po.dateEpochMs
+            if (ts in startMs..endMs) {
+                periodPurchaseTotal += po.totalPaisa
+            }
+            if (ts in firstDayStartMs until sevenDayEndMs) {
+                val bucket = ((ts - firstDayStartMs) / 86_400_000L).toInt()
+                if (bucket in 0..6) dailyPurchases[bucket] += po.totalPaisa
             }
         }
 
-        val salesRev = acctByCode[ChartOfAccountsDefaults.SALES_REVENUE]?.balancePaisa ?: 0L
-        val salesRet = acctByCode[ChartOfAccountsDefaults.SALES_RETURNS]?.balancePaisa ?: 0L
-        val netRevenue = salesRev + salesRet // Sales returns has negative credit balance (debit posted to revenue)
-        val cogsBal = acctByCode[ChartOfAccountsDefaults.COGS]?.balancePaisa ?: 0L
-        val grossProfit = netRevenue - cogsBal
-        val opEx = (acctByCode[ChartOfAccountsDefaults.OPERATING_EXPENSE]?.balancePaisa ?: 0L) +
-            (acctByCode[ChartOfAccountsDefaults.INVENTORY_ADJ]?.balancePaisa ?: 0L)
-        val netProfit = grossProfit - opEx
+        // Build 7-day chart buckets in O(7)
+        val dailyTrend = List(7) { idx ->
+            ChartBucket(
+                label = MoneyUtils.formatDate(firstDayStartMs + idx * 86_400_000L, "dd MMM"),
+                primaryValue = dailySales[idx],
+                secondaryValue = dailyPurchases[idx]
+            )
+        }
 
-        val totalAssets = state.accounts.filter { it.accountType == AccountType.ASSET.name }.sumOf { it.balancePaisa }
-        val totalLiabilities = state.accounts.filter { it.accountType == AccountType.LIABILITY.name }.sumOf { it.balancePaisa }
-        val equityBase = state.accounts.filter { it.accountType == AccountType.EQUITY.name }.sumOf { it.balancePaisa }
+        // Single pass over expenses: period total + category breakdown
+        var periodExpensesTotal = 0L
+        val expByCatTotals = HashMap<String, Long>(16)
+        for (exp in state.expenses) {
+            val isPaid = exp.status == ExpenseStatus.PAID.name
+            val isPartial = exp.status == ExpenseStatus.PARTIAL_PAID.name
+            val isPosted = isPaid || isPartial || exp.status == ExpenseStatus.UNPAID.name
+            if (!isPosted) continue
+            if (exp.dateEpochMs in startMs..endMs) {
+                periodExpensesTotal += exp.amountPaisa
+            }
+            expByCatTotals[exp.category] = (expByCatTotals[exp.category] ?: 0L) + exp.amountPaisa
+        }
+        val expByCat = expByCatTotals.entries
+            .map { (cat, total) -> ChartBucket(label = cat, primaryValue = total) }
+            .sortedByDescending { it.primaryValue }
 
-        val cashInflow = state.payments.filter { it.direction == "CUSTOMER_RECEIPT" }.sumOf { it.amountPaisa }
-        val cashOutflow = state.payments.filter { it.direction == "VENDOR_PAYMENT" }.sumOf { it.amountPaisa } +
-            state.expenses.filter { it.status == ExpenseStatus.PAID.name }.sumOf { it.amountPaisa }
+        // Single pass over payments: period customer collections & vendor payments
+        var periodCollections = 0L
+        var periodVendorPaid = 0L
+        for (pay in state.payments) {
+            if (pay.dateEpochMs !in startMs..endMs) continue
+            when (pay.direction) {
+                "CUSTOMER_RECEIPT" -> periodCollections += pay.amountPaisa
+                "VENDOR_PAYMENT" -> periodVendorPaid += pay.amountPaisa
+            }
+        }
 
-        val statements = FinancialStatements(
-            trialBalanceDebitPaisa = tbDebit,
-            trialBalanceCreditPaisa = tbCredit,
-            totalRevenuePaisa = netRevenue,
-            totalCogsPaisa = cogsBal,
-            grossProfitPaisa = grossProfit,
-            totalOperatingExpensesPaisa = opEx,
-            netProfitPaisa = netProfit,
-            totalAssetsPaisa = totalAssets,
-            totalLiabilitiesPaisa = totalLiabilities,
-            totalEquityWithProfitPaisa = equityBase + netProfit,
-            cashInflowPaisa = cashInflow,
-            cashOutflowPaisa = cashOutflow,
-            netCashFlowPaisa = cashInflow - cashOutflow
+        // Single pass over products: inventory valuation + low stock count
+        var totalInventoryVal = 0L
+        var lowStockCount = 0
+        for (prod in state.products) {
+            totalInventoryVal += InventoryEngine.computeValuationPaisa(prod.currentStock, prod.costPricePaisa)
+            if (prod.status == "ACTIVE" && prod.currentStock <= prod.minStock) {
+                lowStockCount++
+            }
+        }
+
+        // Aggregate liquid KPI balances across ALL Cash, Bank, Bkash, Nagad, Rocket & custom accounts
+        var cashBal = 0L
+        var bankAndMfsBal = 0L
+        for (acct in state.accounts) {
+            when {
+                FinancialStatementEngine.isCashAccount(acct) -> cashBal += acct.balancePaisa
+                FinancialStatementEngine.isBankOrMfsAccount(acct) -> bankAndMfsBal += acct.balancePaisa
+            }
+        }
+
+        // Authoritative Double-Entry Financial Statements (Trial Balance, P&L, Balance Sheet, Cash Flow)
+        val statements = FinancialStatementEngine.computeAllTime(
+            accounts = state.accounts,
+            journalEntries = state.journalEntries
         )
 
-        return state.copy(
+        val kpis = DashboardKpis(
+            periodSalesPaisa = periodSalesTotal,
+            periodPurchasePaisa = periodPurchaseTotal,
+            periodExpensesPaisa = periodExpensesTotal,
+            periodCollectionsPaisa = periodCollections,
+            periodPaymentsPaisa = periodVendorPaid,
+            cashBalancePaisa = cashBal,
+            bankAndMfsBalancePaisa = bankAndMfsBal,
+            customerReceivablesPaisa = statements.accountsReceivablePaisa,
+            vendorPayablesPaisa = statements.accountsPayablePaisa,
+            totalInventoryValuePaisa = totalInventoryVal,
+            lowStockCount = lowStockCount,
+            estimatedGrossProfitPaisa = periodNetSales - periodCogs
+        )
+
+        return AnalyticsPayload(
             kpis = kpis,
-            dailySalesTrend = dailyTrend,
-            purchaseVsSales = dailyTrend,
-            expensesByCategory = expByCat,
-            topSellingProducts = topProducts,
+            dailyTrend = dailyTrend,
+            expByCat = expByCat,
+            topProducts = topProducts,
+            topCustomers = topCustomers,
             statements = statements
         )
     }

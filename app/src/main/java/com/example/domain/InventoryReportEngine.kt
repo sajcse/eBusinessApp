@@ -1,11 +1,9 @@
 package com.example.domain
 
+import androidx.compose.runtime.Immutable
 import com.example.data.model.Product
 import com.example.data.model.StockMovement
-import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 enum class MovementFilterType(val label: String) {
@@ -38,6 +36,7 @@ enum class StockStatusFilter(val label: String) {
     OUT_OF_STOCK("Out of Stock")
 }
 
+@Immutable
 data class EnrichedStockMovement(
     val movement: StockMovement,
     val sku: String,
@@ -51,6 +50,7 @@ data class EnrichedStockMovement(
     val effectiveTotalCostPaisa: Long
 )
 
+@Immutable
 data class MovementReportResult(
     val rows: List<EnrichedStockMovement>,
     val totalMovements: Int,
@@ -60,6 +60,7 @@ data class MovementReportResult(
     val totalCostValuePaisa: Long
 )
 
+@Immutable
 data class CurrentStockRow(
     val product: Product,
     val effectiveQty: Long,
@@ -73,6 +74,7 @@ data class CurrentStockRow(
     val isLowStock: Boolean
 )
 
+@Immutable
 data class CurrentStockReportResult(
     val rows: List<CurrentStockRow>,
     val totalProducts: Int,
@@ -87,15 +89,33 @@ data class CurrentStockReportResult(
  */
 object InventoryReportEngine {
 
+    private val MONTH_SHORT_NAMES = arrayOf(
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    )
+
+    private val calendarCache = object : ThreadLocal<Calendar>() {
+        override fun initialValue(): Calendar = Calendar.getInstance()
+    }
+
     /**
      * Converts an epoch timestamp into a sortable "YYYY-MM" key (e.g. "2026-11").
      */
     fun monthKeyOf(epochMs: Long): String {
         if (epochMs <= 0L) return ""
-        val cal = Calendar.getInstance().apply { timeInMillis = epochMs }
+        val cal = calendarCache.get()!!
+        cal.timeInMillis = epochMs
         val year = cal.get(Calendar.YEAR)
         val month = cal.get(Calendar.MONTH) + 1
-        return String.format(Locale.US, "%04d-%02d", year, month)
+        return buildString(7) {
+            if (year < 1000) append('0')
+            if (year < 100) append('0')
+            if (year < 10) append('0')
+            append(year)
+            append('-')
+            if (month < 10) append('0')
+            append(month)
+        }
     }
 
     /**
@@ -112,15 +132,12 @@ object InventoryReportEngine {
      */
     fun formatMonthLabel(monthKey: String): String {
         if (monthKey == "ALL" || monthKey.isBlank()) return "All Months"
-        val parts = monthKey.split("-")
-        val year = parts.getOrNull(0)?.toIntOrNull() ?: return monthKey
-        val month = parts.getOrNull(1)?.toIntOrNull() ?: return monthKey
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.YEAR, year)
-            set(Calendar.MONTH, (month - 1).coerceIn(0, 11))
-            set(Calendar.DAY_OF_MONTH, 1)
-        }
-        return SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(cal.timeInMillis))
+        val dashIdx = monthKey.indexOf('-')
+        if (dashIdx <= 0 || dashIdx >= monthKey.length - 1) return monthKey
+        val year = monthKey.substring(0, dashIdx).toIntOrNull() ?: return monthKey
+        val month = monthKey.substring(dashIdx + 1).toIntOrNull() ?: return monthKey
+        val monthIdx = (month - 1).coerceIn(0, 11)
+        return "${MONTH_SHORT_NAMES[monthIdx]} $year"
     }
 
     /**
@@ -137,9 +154,11 @@ object InventoryReportEngine {
             keys.add(monthKeyOf(cal.timeInMillis))
             cal.add(Calendar.MONTH, -1)
         }
-        timestamps.filter { it > 0L }.forEach { ts ->
-            val k = monthKeyOf(ts)
-            if (k.isNotBlank()) keys.add(k)
+        for (ts in timestamps) {
+            if (ts > 0L) {
+                val k = monthKeyOf(ts)
+                if (k.isNotBlank()) keys.add(k)
+            }
         }
         val sortedMonths = keys.sortedDescending().map { k -> k to formatMonthLabel(k) }
         return listOf("ALL" to "All Months") + sortedMonths
@@ -173,7 +192,8 @@ object InventoryReportEngine {
         locationFilter: String = "ALL",
         productIdFilter: String = "ALL",
         monthKeyFilter: String = "ALL",
-        searchQuery: String = ""
+        searchQuery: String = "",
+        updatedByFilter: String = "ALL"
     ): MovementReportResult {
         val productById = products.associateBy { it.id }
         val q = searchQuery.trim()
@@ -184,6 +204,9 @@ object InventoryReportEngine {
                 if (!matchesMonth(m.dateEpochMs, monthKeyFilter)) return@mapNotNull null
                 if (!typeFilter.matches(m.movementType)) return@mapNotNull null
                 if (productIdFilter != "ALL" && m.productId != productIdFilter) return@mapNotNull null
+                if (updatedByFilter != "ALL" && updatedByFilter.isNotBlank() &&
+                    !m.lastUpdatedBy.trim().equals(updatedByFilter.trim(), ignoreCase = true)
+                ) return@mapNotNull null
 
                 val fromLabel = m.locationFrom.ifBlank {
                     when {
@@ -199,7 +222,7 @@ object InventoryReportEngine {
                         m.movementType.startsWith("SALE_OUT") -> "Customer"
                         m.movementType.startsWith("PURCHASE_RETURN") -> "Vendor"
                         m.movementType == "ADJUSTMENT_OUT" -> "Write-off"
-                        else -> "Main Store"
+                        else -> "Main Warehouse"
                     }
                 }
 
@@ -223,7 +246,8 @@ object InventoryReportEngine {
                         m.movementType.contains(q, ignoreCase = true) ||
                         m.referenceType.contains(q, ignoreCase = true) ||
                         m.referenceId.contains(q, ignoreCase = true) ||
-                        m.note.contains(q, ignoreCase = true)
+                        m.note.contains(q, ignoreCase = true) ||
+                        m.lastUpdatedBy.contains(q, ignoreCase = true)
                     if (!matchesQuery) return@mapNotNull null
                 }
 
@@ -281,7 +305,8 @@ object InventoryReportEngine {
         statusFilter: StockStatusFilter = StockStatusFilter.ALL,
         searchQuery: String = "",
         movements: List<StockMovement> = emptyList(),
-        monthKeyFilter: String = "ALL"
+        monthKeyFilter: String = "ALL",
+        updatedByFilter: String = "ALL"
     ): CurrentStockReportResult {
         val q = searchQuery.trim()
         val filterByMonth = monthKeyFilter != "ALL" && monthKeyFilter.isNotBlank()
@@ -300,6 +325,11 @@ object InventoryReportEngine {
                     return@mapNotNull null
                 }
                 if (productIdFilter != "ALL" && p.id != productIdFilter) {
+                    return@mapNotNull null
+                }
+                if (updatedByFilter != "ALL" && updatedByFilter.isNotBlank() &&
+                    !p.lastUpdatedBy.trim().equals(updatedByFilter.trim(), ignoreCase = true)
+                ) {
                     return@mapNotNull null
                 }
 
@@ -351,6 +381,7 @@ object InventoryReportEngine {
                         p.barcode.contains(q, ignoreCase = true) ||
                         p.brand.contains(q, ignoreCase = true) ||
                         cat.contains(q, ignoreCase = true) ||
+                        p.lastUpdatedBy.contains(q, ignoreCase = true) ||
                         adjustedLocMap.keys.any { it.contains(q, ignoreCase = true) }
                     if (!matchesQuery) return@mapNotNull null
                 }
@@ -359,7 +390,7 @@ object InventoryReportEngine {
                     .filter { it.value != 0L }
                     .sortedBy { it.key }
                     .map { it.key to it.value }
-                    .ifEmpty { listOf(p.locationName.ifBlank { "Main Store" } to effectiveQty) }
+                    .ifEmpty { listOf(p.locationName.ifBlank { "Main Warehouse" } to effectiveQty) }
 
                 val locLabel = if (locationFilter != "ALL") {
                     locationFilter
