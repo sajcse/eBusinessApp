@@ -100,12 +100,15 @@ import com.example.data.remote.onGoogleSignInClicked
 import com.example.data.remote.reauthenticateWithGoogle
 import com.example.data.remote.signOutUser
 import com.example.data.remote.verifyFirebaseUserStillValid
+import com.example.data.update.AppUpdateController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.domain.AppLanguage
 import com.example.domain.ErpStrings
 import com.example.domain.UserRole
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.screens.AccountingScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ContactsScreen
@@ -143,6 +146,14 @@ fun AppRoot() {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val updateController = remember(context) { AppUpdateController(context.applicationContext) }
+    val rootUpdateState by updateController.uiState.collectAsStateWithLifecycle()
+    val rootShowUpdateDialog by updateController.showDialog.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        delay(1_200L)
+        updateController.checkForUpdates(scope, manual = false)
+    }
 
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
@@ -217,8 +228,11 @@ fun AppRoot() {
 
     DisposableEffect(lifecycleOwner, user?.uid, liveSessionNonce) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && auth.currentUser != null && !isSelfDeletingAccount) {
-                triggerFirebaseAccountValidation()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updateController.onAppResumed(context)
+                if (auth.currentUser != null && !isSelfDeletingAccount) {
+                    triggerFirebaseAccountValidation()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -264,6 +278,19 @@ fun AppRoot() {
                 noticeMessage = authNoticeMessage,
                 noticeIsSuccess = authNoticeIsSuccess
             )
+            if (rootShowUpdateDialog) {
+                AppUpdateDialog(
+                    lang = AppLanguage.EN,
+                    state = rootUpdateState,
+                    onUpdateNow = { release -> updateController.startDownload(scope, context, release) },
+                    onLater = updateController::dismissForSession,
+                    onCancelDownload = updateController::cancelDownload,
+                    onOpenPermissionSettings = { updateController.openInstallPermissionSettings(context) },
+                    onInstallApk = { apk -> updateController.launchApkInstaller(context, apk) },
+                    onRetryCheck = { updateController.checkForUpdates(scope, manual = true) },
+                    onClose = updateController::closeDialog
+                )
+            }
         }
     } else if (user == null && isDemoMode) {
         val demoKey = "demo_local_session_$demoSessionNonce"
@@ -273,6 +300,7 @@ fun AppRoot() {
                 isDemoMode = true,
                 sessionKey = demoKey,
                 preloadedDemoSandbox = preloadedDemoSandbox,
+                updateController = updateController,
                 onExitDemo = {
                     skipAutoSignIn = true
                     preloadedDemoSandbox = null
@@ -293,6 +321,7 @@ fun AppRoot() {
                 currentUserId = uid,
                 isDemoMode = false,
                 sessionKey = liveKey,
+                updateController = updateController,
                 onExitDemo = {},
                 onSignedOut = {
                     skipAutoSignIn = true
@@ -346,6 +375,7 @@ private fun AuthenticatedErpShell(
     isDemoMode: Boolean,
     sessionKey: String,
     preloadedDemoSandbox: DemoErpSandbox? = null,
+    updateController: AppUpdateController,
     onExitDemo: () -> Unit,
     onSignedOut: () -> Unit,
     onRequestAuthRevalidation: () -> Unit = {},
@@ -357,6 +387,9 @@ private fun AuthenticatedErpShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val updateState by updateController.uiState.collectAsStateWithLifecycle()
+    val configuredUpdateRepo by updateController.configuredRepo.collectAsStateWithLifecycle()
+    val showUpdateDialog by updateController.showDialog.collectAsStateWithLifecycle()
 
     val viewModel: ErpViewModel = viewModel(
         key = sessionKey,
@@ -743,7 +776,14 @@ private fun AuthenticatedErpShell(
                                                         }
                                                     )
                                                 }
-                                            }
+                                            },
+                                            updateState = updateState,
+                                            configuredUpdateRepo = configuredUpdateRepo,
+                                            onCheckForUpdates = {
+                                                updateController.checkForUpdates(scope, manual = true)
+                                            },
+                                            onOpenUpdateDialog = updateController::openUpdateDialog,
+                                            onSaveUpdateRepo = updateController::saveConfiguredRepo
                                         )
                                     }
                                 }
@@ -842,6 +882,35 @@ private fun AuthenticatedErpShell(
                         }
                     }
                 }
+            }
+            if (showUpdateDialog) {
+                AppUpdateDialog(
+                    lang = lang,
+                    state = updateState,
+                    onUpdateNow = { release -> updateController.startDownload(scope, context, release) },
+                    onLater = updateController::dismissForSession,
+                    onCancelDownload = updateController::cancelDownload,
+                    onOpenPermissionSettings = {
+                        updateController.openInstallPermissionSettings(context).onFailure { err ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    err.message ?: "Unable to open Android install settings."
+                                )
+                            }
+                        }
+                    },
+                    onInstallApk = { apk ->
+                        updateController.launchApkInstaller(context, apk).onFailure { err ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    err.message ?: "Unable to launch Android installer."
+                                )
+                            }
+                        }
+                    },
+                    onRetryCheck = { updateController.checkForUpdates(scope, manual = true) },
+                    onClose = updateController::closeDialog
+                )
             }
         }
     }

@@ -53,10 +53,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.ExportManager
+import com.example.data.update.UpdateUiState
 import com.example.domain.ErpStrings
 import com.example.domain.MoneyUtils
 import com.example.domain.Permission
 import com.example.domain.PermissionGuard
+import com.example.ui.components.AppUpdatesSettingsCard
 import com.example.ui.components.LastUpdatedByTag
 import com.example.ui.components.StatusPill
 import com.example.ui.state.ErpUiState
@@ -74,7 +76,12 @@ fun SettingsScreen(
     onOpenAuditTrail: () -> Unit,
     onBuildBackupJson: () -> String,
     onSignOut: () -> Unit,
-    onDeleteAccountPermanently: () -> Unit
+    onDeleteAccountPermanently: () -> Unit,
+    updateState: UpdateUiState = UpdateUiState.Idle,
+    configuredUpdateRepo: String = "",
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
+    onSaveUpdateRepo: (String) -> Result<String> = { Result.success(it) }
 ) {
     val context = LocalContext.current
     val lang = state.language
@@ -197,6 +204,18 @@ fun SettingsScreen(
                 }
             }
 
+            // 2. Free In-App APK Updates (GitHub Releases)
+            item {
+                AppUpdatesSettingsCard(
+                    lang = lang,
+                    updateState = updateState,
+                    configuredRepo = configuredUpdateRepo,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onOpenUpdateDialog = onOpenUpdateDialog,
+                    onSaveRepo = onSaveUpdateRepo
+                )
+            }
+
             // 3. Immutable Audit Trail & JSON Backup
             item {
                 Card(
@@ -281,7 +300,7 @@ fun SettingsScreen(
                                 Text("Danger Zone", style = MaterialTheme.typography.titleMedium, color = CrimsonAlert, fontWeight = FontWeight.Bold)
                             }
                             Text(
-                                "Permanently delete your Smart Shop ERP account, all shops, products, sales, purchases, expenses, and accounting ledgers. This action cannot be undone.",
+                                "Permanently delete your eBusinessAPP account, all shops, products, sales, purchases, expenses, and accounting ledgers. This action cannot be undone.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

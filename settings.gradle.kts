@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Smart Shop ERP"
+rootProject.name = "eBusinessAPP"
 
 include(":app")

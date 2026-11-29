@@ -41,7 +41,7 @@ import java.util.Date
 import java.util.UUID
 
 /**
- * Pure in-memory interactive Demo Sandbox for exploring Smart Shop ERP without signing in.
+ * Pure in-memory interactive Demo Sandbox for exploring eBusinessAPP without signing in.
  * Performs ZERO Firestore/Firebase Auth calls and executes the exact same domain engines
  * (InventoryEngine, AccountingEngine, PermissionGuard) as the cloud-backed workspace.
  */
@@ -68,7 +68,7 @@ class DemoErpSandbox {
     private var profile: UserProfile = UserProfile(
         id = "demo_local_user",
         userId = "demo_local_user",
-        email = "demo@smartshoperp.app",
+        email = "demo@ebusinessapp.app",
         displayName = "Demo Owner",
         activeShopId = "demo_shop_banani",
         activeRole = UserRole.ADMIN.name,
@@ -386,7 +386,7 @@ class DemoErpSandbox {
 
         val (demoHash, demoSalt) = cachedDefaultDemoPassword
         val staff = listOf(
-            StaffMember("staff_demo_1", shopId, "Demo Owner", "demo@smartshoperp.app", "+880 1711-004580", UserRole.ADMIN.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner"),
+            StaffMember("staff_demo_1", shopId, "Demo Owner", "demo@ebusinessapp.app", "+880 1711-004580", UserRole.ADMIN.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner"),
             StaffMember("staff_demo_2", shopId, "Tanvir Ahmed", "tanvir@smartmart.bd", "+880 1712-445566", UserRole.SHOP_MANAGER.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner"),
             StaffMember("staff_demo_3", shopId, "Nusrat Jahan", "nusrat@smartmart.bd", "+880 1819-667788", UserRole.SALESPERSON.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner"),
             StaffMember("staff_demo_4", shopId, "Mahmudul Hasan", "accounts@smartmart.bd", "+880 1719-112233", UserRole.ACCOUNTANT.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner")
@@ -434,7 +434,7 @@ class DemoErpSandbox {
             categories = listOf(ProductCategory("cat_utt_1", branchId, "Express Essentials", "Quick retail essentials", lastUpdatedBy = "Demo Owner")),
             accounts = branchAccounts,
             journalEntries = listOf(branchOpeningJe),
-            staff = listOf(StaffMember("staff_utt_1", branchId, "Demo Owner", "demo@smartshoperp.app", "+880 1711-998877", UserRole.ADMIN.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner")),
+            staff = listOf(StaffMember("staff_utt_1", branchId, "Demo Owner", "demo@ebusinessapp.app", "+880 1711-998877", UserRole.ADMIN.name, true, passwordHash = demoHash, passwordSalt = demoSalt, passwordUpdatedAtEpochMs = now, lastUpdatedBy = "Demo Owner")),
             auditLogs = listOf(AuditLog("aud_utt_1", branchId, "demo_local_user", UserRole.ADMIN.name, "CREATE_SHOP", "SETTINGS", branchId, "Initialized Uttara Express Branch", nowTs(now - day), lastUpdatedBy = "Demo Owner"))
         )
     }

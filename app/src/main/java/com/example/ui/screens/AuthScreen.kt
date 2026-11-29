@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.model.Shop
 import com.example.data.remote.attemptAutoSignIn
@@ -84,6 +85,7 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CobaltBlue
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RoyalBlue
 import kotlinx.coroutines.launch
 
@@ -162,7 +164,7 @@ fun AuthScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Storefront,
-                            contentDescription = "Smart Shop ERP Logo",
+                            contentDescription = "eBusinessAPP Logo",
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
@@ -170,7 +172,7 @@ fun AuthScreen(
                 }
                 Column {
                     Text(
-                        text = "Smart Shop ERP",
+                        text = "eBusinessAPP",
                         style = MaterialTheme.typography.headlineSmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
@@ -191,7 +193,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_erp_hero_banner_1795285913138),
-                    contentDescription = "Smart Shop ERP Workspace",
+                    contentDescription = "eBusinessAPP Workspace",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -390,7 +392,7 @@ fun AuthScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Demo Login: demo@smartshoperp.app or 01711004580 (Admin) • tanvir@smartmart.bd or 01712445566 (Manager) • Password: 123456",
+                                text = "Demo Login: demo@ebusinessapp.app or 01711004580 (Admin) • tanvir@smartmart.bd or 01712445566 (Manager) • Password: 123456",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
@@ -562,7 +564,17 @@ fun AuthScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "eBusinessAPP • v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = MonoFontFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 10.dp)
+                    .testTag("auth_app_version_label")
+            )
         }
     }
 }

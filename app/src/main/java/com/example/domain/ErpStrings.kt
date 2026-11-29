@@ -1,7 +1,7 @@
 package com.example.domain
 
 /**
- * Bilingual localization helper (English + Bangla) for Smart Shop ERP.
+ * Bilingual localization helper (English + Bangla) for eBusinessAPP.
  */
 object ErpStrings {
     fun tr(lang: AppLanguage, en: String, bn: String): String =
@@ -13,7 +13,7 @@ object ErpStrings {
     fun navInventory(lang: AppLanguage) = tr(lang, "Inventory", "মজুদ")
     fun navMore(lang: AppLanguage) = tr(lang, "More", "আরও")
 
-    fun appTitle(lang: AppLanguage) = tr(lang, "Smart Shop ERP", "স্মার্ট শপ ইআরপি")
+    fun appTitle(lang: AppLanguage) = tr(lang, "eBusinessAPP", "eBusinessAPP")
     fun kpiSales(lang: AppLanguage) = tr(lang, "Sales", "বিক্রয়")
     fun kpiPurchase(lang: AppLanguage) = tr(lang, "Purchase", "ক্রয়")
     fun kpiExpenses(lang: AppLanguage) = tr(lang, "Expenses", "ব্যয়")
