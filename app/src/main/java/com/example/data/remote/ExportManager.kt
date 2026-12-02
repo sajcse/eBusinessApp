@@ -26,6 +26,8 @@ import com.example.domain.MoneyUtils
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Native Android PDF invoice, purchase order, and report generator + native PrintManager + RFC-4180 CSV exporter.
@@ -371,6 +373,21 @@ object ExportManager {
         outFile
     }
 
+    suspend fun exportInvoicePdfAndShareAsync(
+        context: Context,
+        shop: Shop,
+        sale: SaleRecord,
+        language: AppLanguage = AppLanguage.EN
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildSalePdfFile(context, shop, sale, language)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/pdf", "Share ${sale.invoiceNumber} (PDF)")
+        }
+        outFile
+    }
+
     fun printSalePdf(
         context: Context,
         shop: Shop,
@@ -379,6 +396,21 @@ object ExportManager {
     ): Result<File> = runCatching {
         val outFile = buildSalePdfFile(context, shop, sale, language)
         printPdfFile(context, outFile, "${shop.shopName} - ${sale.invoiceNumber}")
+        outFile
+    }
+
+    suspend fun printSalePdfAsync(
+        context: Context,
+        shop: Shop,
+        sale: SaleRecord,
+        language: AppLanguage = AppLanguage.EN
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildSalePdfFile(context, shop, sale, language)
+        }
+        withContext(Dispatchers.Main) {
+            printPdfFile(context, outFile, "${shop.shopName} - ${sale.invoiceNumber}")
+        }
         outFile
     }
 
@@ -393,6 +425,21 @@ object ExportManager {
         outFile
     }
 
+    suspend fun exportPurchasePdfAndShareAsync(
+        context: Context,
+        shop: Shop,
+        purchase: PurchaseRecord,
+        language: AppLanguage = AppLanguage.EN
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildPurchasePdfFile(context, shop, purchase, language)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/pdf", "Share ${purchase.poNumber} (PDF)")
+        }
+        outFile
+    }
+
     fun printPurchasePdf(
         context: Context,
         shop: Shop,
@@ -404,12 +451,27 @@ object ExportManager {
         outFile
     }
 
-    fun exportExpensePdfAndShare(
+    suspend fun printPurchasePdfAsync(
+        context: Context,
+        shop: Shop,
+        purchase: PurchaseRecord,
+        language: AppLanguage = AppLanguage.EN
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildPurchasePdfFile(context, shop, purchase, language)
+        }
+        withContext(Dispatchers.Main) {
+            printPdfFile(context, outFile, "${shop.shopName} - ${purchase.poNumber}")
+        }
+        outFile
+    }
+
+    private fun buildExpensePdfFile(
         context: Context,
         shop: Shop,
         expense: ExpenseRecord,
         language: AppLanguage = AppLanguage.EN
-    ): Result<File> = runCatching {
+    ): File {
         val pdf = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
@@ -523,12 +585,36 @@ object ExportManager {
         val outFile = File(exportsDir(context), "Expense_${safeName}.pdf")
         FileOutputStream(outFile).use { pdf.writeTo(it) }
         pdf.close()
+        return outFile
+    }
 
+    fun exportExpensePdfAndShare(
+        context: Context,
+        shop: Shop,
+        expense: ExpenseRecord,
+        language: AppLanguage = AppLanguage.EN
+    ): Result<File> = runCatching {
+        val outFile = buildExpensePdfFile(context, shop, expense, language)
         shareFile(context, outFile, "application/pdf", "Share Expense ${expense.expenseNumber} (PDF)")
         outFile
     }
 
-    fun exportReportPdfAndShare(
+    suspend fun exportExpensePdfAndShareAsync(
+        context: Context,
+        shop: Shop,
+        expense: ExpenseRecord,
+        language: AppLanguage = AppLanguage.EN
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildExpensePdfFile(context, shop, expense, language)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/pdf", "Share Expense ${expense.expenseNumber} (PDF)")
+        }
+        outFile
+    }
+
+    private fun buildReportPdfFile(
         context: Context,
         shopName: String,
         reportTitle: String,
@@ -538,7 +624,7 @@ object ExportManager {
         summaryMetrics: List<Pair<String, String>> = emptyList(),
         columnWeights: List<Float>? = null,
         landscape: Boolean = false
-    ): Result<File> = runCatching {
+    ): File {
         val pdf = PdfDocument()
         val pageWidth = if (landscape) 842 else 595
         val pageHeight = if (landscape) 595 else 842
@@ -717,17 +803,55 @@ object ExportManager {
         val outFile = File(exportsDir(context), "${safeTitle}.pdf")
         FileOutputStream(outFile).use { pdf.writeTo(it) }
         pdf.close()
+        return outFile
+    }
 
+    fun exportReportPdfAndShare(
+        context: Context,
+        shopName: String,
+        reportTitle: String,
+        headers: List<String>,
+        rows: List<List<String>>,
+        filterSummary: String = "",
+        summaryMetrics: List<Pair<String, String>> = emptyList(),
+        columnWeights: List<Float>? = null,
+        landscape: Boolean = false
+    ): Result<File> = runCatching {
+        val outFile = buildReportPdfFile(
+            context, shopName, reportTitle, headers, rows, filterSummary, summaryMetrics, columnWeights, landscape
+        )
         shareFile(context, outFile, "application/pdf", "Share $reportTitle (PDF)")
         outFile
     }
 
-    fun exportFinancialStatementsPdfAndShare(
+    suspend fun exportReportPdfAndShareAsync(
+        context: Context,
+        shopName: String,
+        reportTitle: String,
+        headers: List<String>,
+        rows: List<List<String>>,
+        filterSummary: String = "",
+        summaryMetrics: List<Pair<String, String>> = emptyList(),
+        columnWeights: List<Float>? = null,
+        landscape: Boolean = false
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildReportPdfFile(
+                context, shopName, reportTitle, headers, rows, filterSummary, summaryMetrics, columnWeights, landscape
+            )
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/pdf", "Share $reportTitle (PDF)")
+        }
+        outFile
+    }
+
+    private fun buildFinancialStatementsPdfFile(
         context: Context,
         shop: Shop,
         reportTitle: String,
         sections: List<Pair<String, List<Pair<String, String>>>>
-    ): Result<File> = runCatching {
+    ): File {
         val pdf = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
@@ -864,12 +988,36 @@ object ExportManager {
         val outFile = File(exportsDir(context), "${safeTitle}.pdf")
         FileOutputStream(outFile).use { pdf.writeTo(it) }
         pdf.close()
+        return outFile
+    }
 
+    fun exportFinancialStatementsPdfAndShare(
+        context: Context,
+        shop: Shop,
+        reportTitle: String,
+        sections: List<Pair<String, List<Pair<String, String>>>>
+    ): Result<File> = runCatching {
+        val outFile = buildFinancialStatementsPdfFile(context, shop, reportTitle, sections)
         shareFile(context, outFile, "application/pdf", "Share $reportTitle (PDF)")
         outFile
     }
 
-    fun exportContactStatementPdfAndShare(
+    suspend fun exportFinancialStatementsPdfAndShareAsync(
+        context: Context,
+        shop: Shop,
+        reportTitle: String,
+        sections: List<Pair<String, List<Pair<String, String>>>>
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildFinancialStatementsPdfFile(context, shop, reportTitle, sections)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/pdf", "Share $reportTitle (PDF)")
+        }
+        outFile
+    }
+
+    private fun buildContactStatementPdfFile(
         context: Context,
         shop: Shop,
         contact: Contact,
@@ -877,7 +1025,7 @@ object ExportManager {
         purchases: List<PurchaseRecord>,
         payments: List<PaymentRecord>,
         language: AppLanguage
-    ): Result<File> = runCatching {
+    ): Pair<String, File> {
         val isVendor = contact.contactType == "VENDOR"
         val roleTitle = if (isVendor) "VENDOR STATEMENT" else "CUSTOMER STATEMENT"
         val relatedOrders: List<List<String>> = if (isVendor) {
@@ -964,20 +1112,54 @@ object ExportManager {
             "Current Balance Due" to MoneyUtils.formatBdt(contact.currentDuePaisa, language)
         )
 
-        exportFinancialStatementsPdfAndShare(
+        val title = "$roleTitle — ${contact.name}"
+        val outFile = buildFinancialStatementsPdfFile(
             context = context,
             shop = shop,
-            reportTitle = "$roleTitle — ${contact.name}",
+            reportTitle = title,
             sections = sections
-        ).getOrThrow()
+        )
+        return title to outFile
     }
 
-    fun exportCsvAndShare(
+    fun exportContactStatementPdfAndShare(
+        context: Context,
+        shop: Shop,
+        contact: Contact,
+        sales: List<SaleRecord>,
+        purchases: List<PurchaseRecord>,
+        payments: List<PaymentRecord>,
+        language: AppLanguage
+    ): Result<File> = runCatching {
+        val (title, outFile) = buildContactStatementPdfFile(context, shop, contact, sales, purchases, payments, language)
+        shareFile(context, outFile, "application/pdf", "Share $title (PDF)")
+        outFile
+    }
+
+    suspend fun exportContactStatementPdfAndShareAsync(
+        context: Context,
+        shop: Shop,
+        contact: Contact,
+        sales: List<SaleRecord>,
+        purchases: List<PurchaseRecord>,
+        payments: List<PaymentRecord>,
+        language: AppLanguage
+    ): Result<File> = runCatching {
+        val (title, outFile) = withContext(Dispatchers.IO) {
+            buildContactStatementPdfFile(context, shop, contact, sales, purchases, payments, language)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/pdf", "Share $title (PDF)")
+        }
+        outFile
+    }
+
+    private fun buildCsvFile(
         context: Context,
         fileNamePrefix: String,
         headers: List<String>,
         rows: List<List<String>>
-    ): Result<File> = runCatching {
+    ): File {
         fun escapeCsv(cell: String): String {
             val escaped = cell.replace("\"", "\"\"")
             return if (escaped.contains(',') || escaped.contains('\n') || escaped.contains('"')) {
@@ -994,8 +1176,44 @@ object ExportManager {
         val safeName = fileNamePrefix.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
         val outFile = File(exportsDir(context), "${safeName}.csv")
         outFile.writeText(sb.toString(), Charsets.UTF_8)
+        return outFile
+    }
+
+    fun exportCsvAndShare(
+        context: Context,
+        fileNamePrefix: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): Result<File> = runCatching {
+        val outFile = buildCsvFile(context, fileNamePrefix, headers, rows)
         shareFile(context, outFile, "text/csv", "Share $fileNamePrefix (CSV)")
         outFile
+    }
+
+    suspend fun exportCsvAndShareAsync(
+        context: Context,
+        fileNamePrefix: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            buildCsvFile(context, fileNamePrefix, headers, rows)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "text/csv", "Share $fileNamePrefix (CSV)")
+        }
+        outFile
+    }
+
+    private fun buildJsonBackupFile(
+        context: Context,
+        shopName: String,
+        jsonContent: String
+    ): File {
+        val safeName = shopName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val outFile = File(exportsDir(context), "Backup_${safeName}.json")
+        outFile.writeText(jsonContent, Charsets.UTF_8)
+        return outFile
     }
 
     fun exportJsonBackupAndShare(
@@ -1003,10 +1221,23 @@ object ExportManager {
         shopName: String,
         jsonContent: String
     ): Result<File> = runCatching {
-        val safeName = shopName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val outFile = File(exportsDir(context), "Backup_${safeName}.json")
-        outFile.writeText(jsonContent, Charsets.UTF_8)
+        val outFile = buildJsonBackupFile(context, shopName, jsonContent)
         shareFile(context, outFile, "application/json", "Share Shop Backup JSON")
+        outFile
+    }
+
+    suspend fun exportJsonBackupAndShareAsync(
+        context: Context,
+        shopName: String,
+        jsonProvider: () -> String
+    ): Result<File> = runCatching {
+        val outFile = withContext(Dispatchers.IO) {
+            val json = jsonProvider()
+            buildJsonBackupFile(context, shopName, json)
+        }
+        withContext(Dispatchers.Main) {
+            shareFile(context, outFile, "application/json", "Share Shop Backup JSON")
+        }
         outFile
     }
 

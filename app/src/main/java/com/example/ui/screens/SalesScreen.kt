@@ -72,7 +72,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -138,6 +140,8 @@ fun SalesScreen(
     onQuickCreateCustomer: (name: String, mobile: String, address: String) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExporting by remember { mutableStateOf(false) }
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val canDeleteSales = remember(state.activeRole, state.activeShop.rolePermissions) {
@@ -812,9 +816,18 @@ fun SalesScreen(
                                             }
                                             // Always-visible PDF button from DRAFT onwards
                                             OutlinedButton(
+                                                enabled = !isExporting,
                                                 onClick = {
-                                                    ExportManager.exportInvoicePdfAndShare(context, state.activeShop, sale, lang).onFailure { err ->
-                                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                    if (isExporting) return@OutlinedButton
+                                                    isExporting = true
+                                                    scope.launch {
+                                                        try {
+                                                            ExportManager.exportInvoicePdfAndShareAsync(context, state.activeShop, sale, lang).onFailure { err ->
+                                                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        } finally {
+                                                            isExporting = false
+                                                        }
                                                     }
                                                 },
                                                 shape = btnShape,
@@ -1000,11 +1013,22 @@ fun SalesScreen(
                             }
                         ) { Text("Collect Due") }
                     }
-                    Button(onClick = {
-                        ExportManager.exportInvoicePdfAndShare(context, state.activeShop, activePreview, lang).onFailure { err ->
-                            Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    Button(
+                        enabled = !isExporting,
+                        onClick = {
+                            if (isExporting) return@Button
+                            isExporting = true
+                            scope.launch {
+                                try {
+                                    ExportManager.exportInvoicePdfAndShareAsync(context, state.activeShop, activePreview, lang).onFailure { err ->
+                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                } finally {
+                                    isExporting = false
+                                }
+                            }
                         }
-                    }) {
+                    ) {
                         Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("PDF")

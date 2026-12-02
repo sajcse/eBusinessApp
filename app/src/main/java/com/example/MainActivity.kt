@@ -1,5 +1,6 @@
 package com.example
 
+import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -130,6 +132,15 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
+class AppUpdateViewModel(app: Application) : AndroidViewModel(app) {
+    val controller = AppUpdateController(app.applicationContext)
+
+    override fun onCleared() {
+        controller.close()
+        super.onCleared()
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -146,7 +157,12 @@ fun AppRoot() {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val updateController = remember(context) { AppUpdateController(context.applicationContext) }
+    val updateViewModel: AppUpdateViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer { AppUpdateViewModel(this[APPLICATION_KEY]!!) }
+        }
+    )
+    val updateController = updateViewModel.controller
     val rootUpdateState by updateController.uiState.collectAsStateWithLifecycle()
     val rootShowUpdateDialog by updateController.showDialog.collectAsStateWithLifecycle()
 
@@ -156,7 +172,8 @@ fun AppRoot() {
     }
 
     val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val authStateFlow = remember(auth) { auth.authStateFlow() }
+    val currentUser by authStateFlow.collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
     var isDemoMode by remember { mutableStateOf(false) }
     var isLoadingDemo by remember { mutableStateOf(false) }
@@ -451,7 +468,6 @@ private fun AuthenticatedErpShell(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var activeMoreSubRoute by remember { mutableStateOf<String?>(null) }
-    var accountingInitialTab by remember { mutableIntStateOf(0) }
     var inventoryLowStockFilter by remember { mutableStateOf(false) }
 
     val isAdmin = state.activeRole == UserRole.ADMIN
@@ -664,9 +680,7 @@ private fun AuthenticatedErpShell(
                                     "accounting" -> if (isAdmin) {
                                         AccountingScreen(
                                             state = state,
-                                            initialTab = accountingInitialTab,
                                             onBack = {
-                                                accountingInitialTab = 0
                                                 activeMoreSubRoute = null
                                             },
                                             onPostManualJournal = viewModel::postManualJournal,
@@ -747,10 +761,6 @@ private fun AuthenticatedErpShell(
                                             onBack = { activeMoreSubRoute = null },
                                             onOpenShopCreation = { activeMoreSubRoute = "shop_creation" },
                                             onOpenUserAccess = { activeMoreSubRoute = "user_access" },
-                                            onOpenAuditTrail = {
-                                                accountingInitialTab = 3
-                                                activeMoreSubRoute = "accounting"
-                                            },
                                             onBuildBackupJson = viewModel::buildBackupJson,
                                             onSignOut = {
                                                 onSignedOut()
@@ -805,7 +815,6 @@ private fun AuthenticatedErpShell(
                                         onOpenAccounting = {
                                             if (isAdmin) {
                                                 selectedTab = 4
-                                                accountingInitialTab = 0
                                                 activeMoreSubRoute = "accounting"
                                             } else {
                                                 scope.launch {
@@ -858,7 +867,6 @@ private fun AuthenticatedErpShell(
                                         state = state,
                                         onNavigate = { route ->
                                             if (!isAdmin && route in adminOnlyRoutes) return@MoreHubScreen
-                                            if (route == "accounting") accountingInitialTab = 0
                                             activeMoreSubRoute = route
                                         },
                                         onSetLanguage = viewModel::setLanguage,

@@ -456,21 +456,31 @@ class ErpBaseRepository(
         for (mov in movSnaps) {
             if (!mov.exists()) continue
             val prodId = mov.getString("productId") ?: ""
+            val movType = mov.getString("movementType") ?: ""
             val qtyDelta = mov.getLong("quantityDelta") ?: 0L
             val locFrom = mov.getString("locationFrom") ?: ""
             val locTo = mov.getString("locationTo") ?: ""
             val st = states[prodId]
             if (st != null && qtyDelta != 0L) {
-                st.currentStock = maxOf(0L, st.currentStock - qtyDelta)
                 val defaultLoc = (st.snap.getString("locationName") ?: "Main Warehouse").ifBlank { "Main Warehouse" }
-                if (qtyDelta < 0L) {
-                    // Stock previously left locationFrom -> restore it back
-                    val loc = locFrom.ifBlank { defaultLoc }
-                    st.locStocks[loc] = (st.locStocks[loc] ?: 0L) + (-qtyDelta)
+                if (movType.startsWith("TRANSFER")) {
+                    // Internal warehouse transfer: total stock did not change; restore source & deduct destination
+                    val transferQty = kotlin.math.abs(qtyDelta)
+                    val fromL = locFrom.ifBlank { defaultLoc }
+                    val toL = locTo.ifBlank { defaultLoc }
+                    st.locStocks[fromL] = (st.locStocks[fromL] ?: 0L) + transferQty
+                    st.locStocks[toL] = maxOf(0L, (st.locStocks[toL] ?: 0L) - transferQty)
                 } else {
-                    // Stock previously entered locationTo -> deduct it back
-                    val loc = locTo.ifBlank { defaultLoc }
-                    st.locStocks[loc] = maxOf(0L, (st.locStocks[loc] ?: 0L) - qtyDelta)
+                    st.currentStock = maxOf(0L, st.currentStock - qtyDelta)
+                    if (qtyDelta < 0L) {
+                        // Stock previously left locationFrom -> restore it back
+                        val loc = locFrom.ifBlank { defaultLoc }
+                        st.locStocks[loc] = (st.locStocks[loc] ?: 0L) + (-qtyDelta)
+                    } else {
+                        // Stock previously entered locationTo -> deduct it back
+                        val loc = locTo.ifBlank { defaultLoc }
+                        st.locStocks[loc] = maxOf(0L, (st.locStocks[loc] ?: 0L) - qtyDelta)
+                    }
                 }
                 st.dirty = true
             }

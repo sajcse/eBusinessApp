@@ -866,8 +866,11 @@ fun InventoryScreen(
     // Quick Barcode Lookup Dialog
     if (showBarcodeDialog) {
         var code by remember { mutableStateOf("") }
-        val matched = state.products.firstOrNull {
-            code.isNotBlank() && (it.barcode.equals(code.trim(), ignoreCase = true) || it.sku.equals(code.trim(), ignoreCase = true))
+        val matched = remember(state.products, code) {
+            val q = code.trim()
+            if (q.isEmpty()) null else state.products.firstOrNull {
+                it.barcode.equals(q, ignoreCase = true) || it.sku.equals(q, ignoreCase = true)
+            }
         }
         AlertDialog(
             onDismissRequest = { showBarcodeDialog = false },
@@ -904,7 +907,9 @@ fun InventoryScreen(
     // Product Stock Ledger & Location-Wise Adjustment / Transfer Dialog
     val activeProd = selectedProductForLedger?.let { sel -> state.products.firstOrNull { it.id == sel.id } ?: sel }
     if (activeProd != null) {
-        val prodMovements = state.stockMovements.filter { it.productId == activeProd.id }
+        val prodMovements = remember(state.stockMovements, activeProd.id) {
+            state.stockMovements.filter { it.productId == activeProd.id }
+        }
         ProductLedgerDialog(
             product = activeProd,
             movements = prodMovements,

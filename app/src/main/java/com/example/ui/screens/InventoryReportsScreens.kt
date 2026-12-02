@@ -61,8 +61,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -204,11 +206,6 @@ fun LazyListScope.inventoryMovementReportItems(
     onUpdatedByChange: (String) -> Unit = {}
 ) {
     val lang = state.language
-    val updatedByOptions = collectUpdatedByOptions(
-        recordValues = state.stockMovements.map { it.lastUpdatedBy },
-        staffNames = state.staff.map { it.name },
-        activeUserName = state.activeUserDisplayName
-    )
     val hasActiveFilters = movementTypeFilter != MovementFilterType.ALL ||
         locationFilter != "ALL" ||
         productIdFilter != "ALL" ||
@@ -223,6 +220,22 @@ fun LazyListScope.inventoryMovementReportItems(
 
     // All Inventory Movement Filters on ONE Single Horizontal Line
     item(key = "mov_single_line_filters") {
+        val updatedByOptions = remember(state.stockMovements, state.staff, state.activeUserDisplayName) {
+            collectUpdatedByOptions(
+                recordValues = state.stockMovements.map { it.lastUpdatedBy },
+                staffNames = state.staff.map { it.name },
+                activeUserName = state.activeUserDisplayName
+            )
+        }
+        val locationOptions = remember(locations) {
+            listOf("ALL" to "All Locations") + locations.map { it to it }
+        }
+        val productOptions = remember(state.products) {
+            listOf("ALL" to "All Products") + state.products.sortedBy { it.name.lowercase() }.map { it.id to "${it.name} (${it.sku})" }
+        }
+        val typeOptions = remember {
+            MovementFilterType.entries.map { it.name to it.label }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -246,7 +259,7 @@ fun LazyListScope.inventoryMovementReportItems(
                 label = "Type",
                 selectedValue = movementTypeFilter.label,
                 icon = Icons.Filled.SwapHoriz,
-                options = MovementFilterType.entries.map { it.name to it.label },
+                options = typeOptions,
                 selectedKey = movementTypeFilter.name,
                 isActive = movementTypeFilter != MovementFilterType.ALL,
                 onSelect = { key ->
@@ -261,7 +274,7 @@ fun LazyListScope.inventoryMovementReportItems(
                 label = "Location",
                 selectedValue = if (locationFilter == "ALL") "All" else locationFilter,
                 icon = Icons.Filled.LocationOn,
-                options = listOf("ALL" to "All Locations") + locations.map { it to it },
+                options = locationOptions,
                 selectedKey = locationFilter,
                 isActive = locationFilter != "ALL",
                 onSelect = onLocationChange,
@@ -273,7 +286,7 @@ fun LazyListScope.inventoryMovementReportItems(
                 label = "Product",
                 selectedValue = selectedProductName,
                 icon = Icons.Filled.Inventory2,
-                options = listOf("ALL" to "All Products") + state.products.sortedBy { it.name.lowercase() }.map { it.id to "${it.name} (${it.sku})" },
+                options = productOptions,
                 selectedKey = productIdFilter,
                 isActive = productIdFilter != "ALL",
                 onSelect = onProductChange,
@@ -310,32 +323,40 @@ fun LazyListScope.inventoryMovementReportItems(
 
     // Export PDF & CSV + Reset Filters Row
     item(key = "mov_export_actions") {
-        val headers = listOf("Date", "Product", "Type", "From -> To", "Qty", "Unit Cost", "Total Cost", "Updated By", "Ref / Note")
-        val tableRows = report.rows.map { item ->
-            val sign = when {
-                item.isTransfer -> ""
-                item.isInbound -> "+"
-                else -> "-"
-            }
-            listOf(
-                MoneyUtils.formatDateTime(item.movement.dateEpochMs),
-                if (item.sku.isNotBlank()) "${item.movement.productName} (${item.sku})" else item.movement.productName,
-                item.movement.movementType.replace("_", " "),
-                "${item.fromLabel} -> ${item.toLabel}",
-                "$sign${item.absUnits} ${item.unit}",
-                MoneyUtils.formatBdt(item.movement.unitCostPaisa, lang, false),
-                MoneyUtils.formatBdt(item.effectiveTotalCostPaisa, lang, false),
-                item.movement.lastUpdatedBy.ifBlank { "—" },
-                item.movement.note.ifBlank { item.movement.referenceType }
-            )
+        val scope = rememberCoroutineScope()
+        var isExporting by remember { mutableStateOf(false) }
+        val headers = remember {
+            listOf("Date", "Product", "Type", "From -> To", "Qty", "Unit Cost", "Total Cost", "Updated By", "Ref / Note")
         }
-        val filterSummary = buildList {
-            add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
-            add("Type: ${movementTypeFilter.label}")
-            add("Location: ${if (locationFilter == "ALL") "All Locations" else locationFilter}")
-            add("Product: $selectedProductName")
-            if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
-        }.joinToString(" • ")
+        val tableRows = remember(report.rows, lang) {
+            report.rows.map { item ->
+                val sign = when {
+                    item.isTransfer -> ""
+                    item.isInbound -> "+"
+                    else -> "-"
+                }
+                listOf(
+                    MoneyUtils.formatDateTime(item.movement.dateEpochMs),
+                    if (item.sku.isNotBlank()) "${item.movement.productName} (${item.sku})" else item.movement.productName,
+                    item.movement.movementType.replace("_", " "),
+                    "${item.fromLabel} -> ${item.toLabel}",
+                    "$sign${item.absUnits} ${item.unit}",
+                    MoneyUtils.formatBdt(item.movement.unitCostPaisa, lang, false),
+                    MoneyUtils.formatBdt(item.effectiveTotalCostPaisa, lang, false),
+                    item.movement.lastUpdatedBy.ifBlank { "—" },
+                    item.movement.note.ifBlank { item.movement.referenceType }
+                )
+            }
+        }
+        val filterSummary = remember(monthKeyFilter, movementTypeFilter, locationFilter, selectedProductName, updatedByFilter) {
+            buildList {
+                add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
+                add("Type: ${movementTypeFilter.label}")
+                add("Location: ${if (locationFilter == "ALL") "All Locations" else locationFilter}")
+                add("Product: $selectedProductName")
+                if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
+            }.joinToString(" • ")
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -343,25 +364,34 @@ fun LazyListScope.inventoryMovementReportItems(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
+                enabled = !isExporting,
                 onClick = {
-                    ExportManager.exportReportPdfAndShare(
-                        context = context,
-                        shopName = state.activeShop.shopName,
-                        reportTitle = "Inventory Movement Report",
-                        headers = headers,
-                        rows = tableRows,
-                        filterSummary = filterSummary,
-                        summaryMetrics = listOf(
-                            "Movements" to report.totalMovements.toString(),
-                            "Units In" to "+${report.totalInUnits}",
-                            "Units Out" to "-${report.totalOutUnits}",
-                            "Transfers" to "${report.totalTransferUnits}",
-                            "Total Cost" to MoneyUtils.formatBdt(report.totalCostValuePaisa, lang)
-                        ),
-                        columnWeights = listOf(1.0f, 1.6f, 0.9f, 1.6f, 0.7f, 0.8f, 0.9f, 1.0f, 1.3f),
-                        landscape = true
-                    ).onFailure { err ->
-                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@Button
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportReportPdfAndShareAsync(
+                                context = context,
+                                shopName = state.activeShop.shopName,
+                                reportTitle = "Inventory Movement Report",
+                                headers = headers,
+                                rows = tableRows,
+                                filterSummary = filterSummary,
+                                summaryMetrics = listOf(
+                                    "Movements" to report.totalMovements.toString(),
+                                    "Units In" to "+${report.totalInUnits}",
+                                    "Units Out" to "-${report.totalOutUnits}",
+                                    "Transfers" to "${report.totalTransferUnits}",
+                                    "Total Cost" to MoneyUtils.formatBdt(report.totalCostValuePaisa, lang)
+                                ),
+                                columnWeights = listOf(1.0f, 1.6f, 0.9f, 1.6f, 0.7f, 0.8f, 0.9f, 1.0f, 1.3f),
+                                landscape = true
+                            ).onFailure { err ->
+                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -373,9 +403,18 @@ fun LazyListScope.inventoryMovementReportItems(
                 Text("Export PDF", style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
+                enabled = !isExporting,
                 onClick = {
-                    ExportManager.exportCsvAndShare(context, "Inventory_Movement_Report", headers, tableRows).onFailure { err ->
-                        Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@OutlinedButton
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportCsvAndShareAsync(context, "Inventory_Movement_Report", headers, tableRows).onFailure { err ->
+                                Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -700,21 +739,12 @@ fun LazyListScope.currentStockReportItems(
     onUpdatedByChange: (String) -> Unit = {}
 ) {
     val lang = state.language
-    val updatedByOptions = collectUpdatedByOptions(
-        recordValues = state.products.map { it.lastUpdatedBy },
-        staffNames = state.staff.map { it.name },
-        activeUserName = state.activeUserDisplayName
-    )
     val hasActiveFilters = locationFilter != "ALL" ||
         categoryFilter != "ALL" ||
         productIdFilter != "ALL" ||
         statusFilter != StockStatusFilter.ALL ||
         monthKeyFilter != "ALL" ||
         updatedByFilter != "ALL"
-
-    val productsForDropdown = state.products
-        .filter { categoryFilter == "ALL" || it.categoryName.equals(categoryFilter, ignoreCase = true) }
-        .sortedBy { it.name.lowercase() }
 
     val selectedProductName = if (productIdFilter == "ALL") {
         "All"
@@ -724,6 +754,28 @@ fun LazyListScope.currentStockReportItems(
 
     // All Stock Report Filters on ONE Single Horizontal Line
     item(key = "stock_single_line_filters") {
+        val updatedByOptions = remember(state.products, state.staff, state.activeUserDisplayName) {
+            collectUpdatedByOptions(
+                recordValues = state.products.map { it.lastUpdatedBy },
+                staffNames = state.staff.map { it.name },
+                activeUserName = state.activeUserDisplayName
+            )
+        }
+        val locationOptions = remember(locations) {
+            listOf("ALL" to "All Locations") + locations.map { it to it }
+        }
+        val categoryOptions = remember(categories) {
+            listOf("ALL" to "All Categories") + categories.map { it to it }
+        }
+        val productDropdownOptions = remember(state.products, categoryFilter) {
+            val prods = state.products
+                .filter { categoryFilter == "ALL" || it.categoryName.equals(categoryFilter, ignoreCase = true) }
+                .sortedBy { it.name.lowercase() }
+            listOf("ALL" to "All Products") + prods.map { it.id to "${it.name} (${it.sku})" }
+        }
+        val statusOptions = remember {
+            StockStatusFilter.entries.map { it.name to it.label }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -747,7 +799,7 @@ fun LazyListScope.currentStockReportItems(
                 label = "Location",
                 selectedValue = if (locationFilter == "ALL") "All" else locationFilter,
                 icon = Icons.Filled.LocationOn,
-                options = listOf("ALL" to "All Locations") + locations.map { it to it },
+                options = locationOptions,
                 selectedKey = locationFilter,
                 isActive = locationFilter != "ALL",
                 onSelect = onLocationChange,
@@ -759,7 +811,7 @@ fun LazyListScope.currentStockReportItems(
                 label = "Category",
                 selectedValue = if (categoryFilter == "ALL") "All" else categoryFilter,
                 icon = Icons.Filled.Category,
-                options = listOf("ALL" to "All Categories") + categories.map { it to it },
+                options = categoryOptions,
                 selectedKey = categoryFilter,
                 isActive = categoryFilter != "ALL",
                 onSelect = { newCat ->
@@ -779,7 +831,7 @@ fun LazyListScope.currentStockReportItems(
                 label = "Product",
                 selectedValue = selectedProductName,
                 icon = Icons.Filled.Inventory2,
-                options = listOf("ALL" to "All Products") + productsForDropdown.map { it.id to "${it.name} (${it.sku})" },
+                options = productDropdownOptions,
                 selectedKey = productIdFilter,
                 isActive = productIdFilter != "ALL",
                 onSelect = onProductChange,
@@ -791,7 +843,7 @@ fun LazyListScope.currentStockReportItems(
                 label = "Status",
                 selectedValue = statusFilter.label,
                 icon = Icons.Filled.Check,
-                options = StockStatusFilter.entries.map { it.name to it.label },
+                options = statusOptions,
                 selectedKey = statusFilter.name,
                 isActive = statusFilter != StockStatusFilter.ALL,
                 onSelect = { key ->
@@ -835,29 +887,37 @@ fun LazyListScope.currentStockReportItems(
 
     // Export PDF & CSV + Reset Row
     item(key = "stock_export_actions") {
-        val headers = listOf("SKU", "Product", "Category", "Location", "Stock", "Unit Cost", "Sell Price", "Stock Value", "Status", "Updated By")
-        val tableRows = report.rows.map { row ->
-            listOf(
-                row.product.sku,
-                row.product.name,
-                row.product.categoryName.ifBlank { "General" },
-                row.locationLabel,
-                "${row.effectiveQty} ${row.product.unit}",
-                MoneyUtils.formatBdt(row.unitCostPaisa, lang, false),
-                MoneyUtils.formatBdt(row.sellingPricePaisa, lang, false),
-                MoneyUtils.formatBdt(row.totalCostValuePaisa, lang, false),
-                row.statusLabel,
-                row.product.lastUpdatedBy.ifBlank { "—" }
-            )
+        val scope = rememberCoroutineScope()
+        var isExporting by remember { mutableStateOf(false) }
+        val headers = remember {
+            listOf("SKU", "Product", "Category", "Location", "Stock", "Unit Cost", "Sell Price", "Stock Value", "Status", "Updated By")
         }
-        val filterSummary = buildList {
-            add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
-            add("Location: ${if (locationFilter == "ALL") "All Locations" else locationFilter}")
-            add("Category: ${if (categoryFilter == "ALL") "All Categories" else categoryFilter}")
-            add("Product: $selectedProductName")
-            add("Status: ${statusFilter.label}")
-            if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
-        }.joinToString(" • ")
+        val tableRows = remember(report.rows, lang) {
+            report.rows.map { row ->
+                listOf(
+                    row.product.sku,
+                    row.product.name,
+                    row.product.categoryName.ifBlank { "General" },
+                    row.locationLabel,
+                    "${row.effectiveQty} ${row.product.unit}",
+                    MoneyUtils.formatBdt(row.unitCostPaisa, lang, false),
+                    MoneyUtils.formatBdt(row.sellingPricePaisa, lang, false),
+                    MoneyUtils.formatBdt(row.totalCostValuePaisa, lang, false),
+                    row.statusLabel,
+                    row.product.lastUpdatedBy.ifBlank { "—" }
+                )
+            }
+        }
+        val filterSummary = remember(monthKeyFilter, locationFilter, categoryFilter, selectedProductName, statusFilter, updatedByFilter) {
+            buildList {
+                add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
+                add("Location: ${if (locationFilter == "ALL") "All Locations" else locationFilter}")
+                add("Category: ${if (categoryFilter == "ALL") "All Categories" else categoryFilter}")
+                add("Product: $selectedProductName")
+                add("Status: ${statusFilter.label}")
+                if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
+            }.joinToString(" • ")
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -865,24 +925,33 @@ fun LazyListScope.currentStockReportItems(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
+                enabled = !isExporting,
                 onClick = {
-                    ExportManager.exportReportPdfAndShare(
-                        context = context,
-                        shopName = state.activeShop.shopName,
-                        reportTitle = "Current Stock Report",
-                        headers = headers,
-                        rows = tableRows,
-                        filterSummary = filterSummary,
-                        summaryMetrics = listOf(
-                            "Products" to report.totalProducts.toString(),
-                            "Total Units" to report.totalUnits.toString(),
-                            "Stock Value" to MoneyUtils.formatBdt(report.totalCostValuePaisa, lang),
-                            "Low / Out" to "${report.lowStockCount} / ${report.outOfStockCount}"
-                        ),
-                        columnWeights = listOf(0.75f, 1.5f, 0.9f, 1.4f, 0.75f, 0.85f, 0.85f, 0.95f, 0.85f, 1.0f),
-                        landscape = true
-                    ).onFailure { err ->
-                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@Button
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportReportPdfAndShareAsync(
+                                context = context,
+                                shopName = state.activeShop.shopName,
+                                reportTitle = "Current Stock Report",
+                                headers = headers,
+                                rows = tableRows,
+                                filterSummary = filterSummary,
+                                summaryMetrics = listOf(
+                                    "Products" to report.totalProducts.toString(),
+                                    "Total Units" to report.totalUnits.toString(),
+                                    "Stock Value" to MoneyUtils.formatBdt(report.totalCostValuePaisa, lang),
+                                    "Low / Out" to "${report.lowStockCount} / ${report.outOfStockCount}"
+                                ),
+                                columnWeights = listOf(0.75f, 1.5f, 0.9f, 1.4f, 0.75f, 0.85f, 0.85f, 0.95f, 0.85f, 1.0f),
+                                landscape = true
+                            ).onFailure { err ->
+                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),
@@ -894,9 +963,18 @@ fun LazyListScope.currentStockReportItems(
                 Text("Export PDF", style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(
+                enabled = !isExporting,
                 onClick = {
-                    ExportManager.exportCsvAndShare(context, "Current_Stock_Report", headers, tableRows).onFailure { err ->
-                        Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@OutlinedButton
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportCsvAndShareAsync(context, "Current_Stock_Report", headers, tableRows).onFailure { err ->
+                                Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
                 shape = RoundedCornerShape(12.dp),

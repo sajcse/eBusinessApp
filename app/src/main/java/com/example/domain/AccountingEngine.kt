@@ -180,11 +180,41 @@ object AccountingEngine {
         subtotalPaisa: Long,
         inputVatPaisa: Long,
         wasBilled: Boolean
+    ): ValidatedJournal = buildPurchaseReturnJournal(
+        subtotalPaisa = subtotalPaisa,
+        inputVatPaisa = inputVatPaisa,
+        wasBilled = wasBilled,
+        refundAccountCode = ChartOfAccountsDefaults.CASH,
+        refundAmountPaisa = 0L,
+        apReductionPaisa = if (wasBilled) subtotalPaisa + inputVatPaisa else 0L
+    )
+
+    /**
+     * Builds Purchase Return reversal journal handling both Cash/Bank refund (for already-paid portion)
+     * and Accounts Payable reduction (for remaining unpaid due).
+     */
+    fun buildPurchaseReturnJournal(
+        subtotalPaisa: Long,
+        inputVatPaisa: Long,
+        wasBilled: Boolean,
+        refundAccountCode: String,
+        refundAmountPaisa: Long,
+        apReductionPaisa: Long
     ): ValidatedJournal {
         val lines = mutableListOf<DraftJournalLine>()
         val total = subtotalPaisa + inputVatPaisa
         if (wasBilled) {
-            lines.add(DraftJournalLine(ChartOfAccountsDefaults.AP, "Accounts Payable", debitPaisa = total))
+            val clampedRefund = refundAmountPaisa.coerceIn(0L, total)
+            val effectiveAp = (total - clampedRefund).coerceAtLeast(0L)
+            val requestedAp = apReductionPaisa.coerceIn(0L, total)
+            val finalAp = if (clampedRefund + requestedAp == total) requestedAp else effectiveAp
+            val finalRefund = (total - finalAp).coerceAtLeast(0L)
+            if (finalRefund > 0L) {
+                lines.add(DraftJournalLine(refundAccountCode, accountNameForCode(refundAccountCode), debitPaisa = finalRefund))
+            }
+            if (finalAp > 0L) {
+                lines.add(DraftJournalLine(ChartOfAccountsDefaults.AP, "Accounts Payable", debitPaisa = finalAp))
+            }
             lines.add(DraftJournalLine(ChartOfAccountsDefaults.INVENTORY, "Inventory Asset", creditPaisa = subtotalPaisa))
             if (inputVatPaisa > 0L) {
                 lines.add(DraftJournalLine(ChartOfAccountsDefaults.INPUT_VAT, "Input VAT Receivable", creditPaisa = inputVatPaisa))

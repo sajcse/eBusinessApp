@@ -565,7 +565,7 @@ fun AuthScreen(
                 }
             }
             Text(
-                text = "eBusinessApp • v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                text = "eBusinessApp • v${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = MonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),

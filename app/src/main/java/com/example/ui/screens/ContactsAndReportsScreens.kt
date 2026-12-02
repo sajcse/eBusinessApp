@@ -71,7 +71,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,6 +147,8 @@ fun ContactsScreen(
     onSettleDue: (contact: Contact, methodCode: String, amountPaisa: Long, note: String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExporting by remember { mutableStateOf(false) }
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val isVendor = contactType == "VENDOR"
@@ -292,51 +298,70 @@ fun ContactsScreen(
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                         Button(
                             onClick = {
-                                val listTitle = if (isVendor) "Vendor List" else "Customer List"
-                                val headers = listOf("Name", "Mobile", "Address", "Credit Limit (BDT)", "You Will Get (BDT)", "They Will Get (BDT)", "Status", "Updated By")
-                                val rows = filtered.map { c ->
-                                    val (youGet, theyGet) = contactBalanceSplit(c)
-                                    val statusText = when {
-                                        youGet > 0L -> "You Get"
-                                        theyGet > 0L -> "They Get"
-                                        else -> "Settled"
+                                if (isExporting) return@Button
+                                isExporting = true
+                                val snapshotFiltered = filtered
+                                val snapshotShopName = state.activeShop.shopName
+                                val snapshotQuery = query
+                                val snapshotUpdatedBy = updatedByFilter
+                                scope.launch {
+                                    try {
+                                        val (metaTriple, moneyTriple) = withContext(Dispatchers.Default) {
+                                            val lt = if (isVendor) "Vendor List" else "Customer List"
+                                            val hdr = listOf("Name", "Mobile", "Address", "Credit Limit (BDT)", "You Will Get (BDT)", "They Will Get (BDT)", "Status", "Updated By")
+                                            var youSum = 0L
+                                            var theySum = 0L
+                                            val rws = snapshotFiltered.map { c ->
+                                                val (youGet, theyGet) = contactBalanceSplit(c)
+                                                youSum += youGet
+                                                theySum += theyGet
+                                                val statusText = when {
+                                                    youGet > 0L -> "You Get"
+                                                    theyGet > 0L -> "They Get"
+                                                    else -> "Settled"
+                                                }
+                                                listOf(
+                                                    c.name,
+                                                    c.mobile.ifBlank { "—" },
+                                                    c.address.ifBlank { "—" },
+                                                    MoneyUtils.formatBdt(c.creditLimitPaisa, lang, false),
+                                                    MoneyUtils.formatBdt(youGet, lang, false),
+                                                    MoneyUtils.formatBdt(theyGet, lang, false),
+                                                    statusText,
+                                                    c.lastUpdatedBy.ifBlank { "—" }
+                                                )
+                                            }
+                                            val ft = buildList {
+                                                if (snapshotQuery.isNotBlank()) add("Search: \"${snapshotQuery.trim()}\"")
+                                                if (snapshotUpdatedBy != "ALL") add("Updated By: $snapshotUpdatedBy")
+                                            }.joinToString(" • ").ifBlank { "All ${if (isVendor) "Vendors" else "Customers"}" }
+                                            Triple(lt, hdr, rws) to Triple(youSum, theySum, ft)
+                                        }
+                                        val (listTitle, headers, rows) = metaTriple
+                                        val (totalYouGet, totalTheyGet, filterText) = moneyTriple
+                                        ExportManager.exportReportPdfAndShareAsync(
+                                            context = context,
+                                            shopName = snapshotShopName,
+                                            reportTitle = listTitle,
+                                            headers = headers,
+                                            rows = rows,
+                                            filterSummary = filterText,
+                                            summaryMetrics = listOf(
+                                                (if (isVendor) "Total Vendors" else "Total Customers") to snapshotFiltered.size.toString(),
+                                                "You Will Get" to MoneyUtils.formatBdt(totalYouGet, lang),
+                                                "They Will Get" to MoneyUtils.formatBdt(totalTheyGet, lang)
+                                            ),
+                                            columnWeights = listOf(1.35f, 0.95f, 1.3f, 0.9f, 0.95f, 0.95f, 0.7f, 0.9f),
+                                            landscape = true
+                                        ).onFailure { err ->
+                                            Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } finally {
+                                        isExporting = false
                                     }
-                                    listOf(
-                                        c.name,
-                                        c.mobile.ifBlank { "—" },
-                                        c.address.ifBlank { "—" },
-                                        MoneyUtils.formatBdt(c.creditLimitPaisa, lang, false),
-                                        MoneyUtils.formatBdt(youGet, lang, false),
-                                        MoneyUtils.formatBdt(theyGet, lang, false),
-                                        statusText,
-                                        c.lastUpdatedBy.ifBlank { "—" }
-                                    )
-                                }
-                                val totalYouGet = filtered.sumOf { contactBalanceSplit(it).first }
-                                val totalTheyGet = filtered.sumOf { contactBalanceSplit(it).second }
-                                val filterText = buildList {
-                                    if (query.isNotBlank()) add("Search: \"${query.trim()}\"")
-                                    if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
-                                }.joinToString(" • ").ifBlank { "All ${if (isVendor) "Vendors" else "Customers"}" }
-                                ExportManager.exportReportPdfAndShare(
-                                    context = context,
-                                    shopName = state.activeShop.shopName,
-                                    reportTitle = listTitle,
-                                    headers = headers,
-                                    rows = rows,
-                                    filterSummary = filterText,
-                                    summaryMetrics = listOf(
-                                        (if (isVendor) "Total Vendors" else "Total Customers") to filtered.size.toString(),
-                                        "You Will Get" to MoneyUtils.formatBdt(totalYouGet, lang),
-                                        "They Will Get" to MoneyUtils.formatBdt(totalTheyGet, lang)
-                                    ),
-                                    columnWeights = listOf(1.35f, 0.95f, 1.3f, 0.9f, 0.95f, 0.95f, 0.7f, 0.9f),
-                                    landscape = true
-                                ).onFailure { err ->
-                                    Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            enabled = filtered.isNotEmpty(),
+                            enabled = filtered.isNotEmpty() && !isExporting,
                             shape = RoundedCornerShape(11.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                             modifier = Modifier
@@ -578,17 +603,26 @@ fun ContactsScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OutlinedButton(
+                                            enabled = !isExporting,
                                             onClick = {
-                                                ExportManager.exportContactStatementPdfAndShare(
-                                                    context = context,
-                                                    shop = state.activeShop,
-                                                    contact = contact,
-                                                    sales = state.sales,
-                                                    purchases = state.purchases,
-                                                    payments = state.payments,
-                                                    language = lang
-                                                ).onFailure { err ->
-                                                    Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                if (isExporting) return@OutlinedButton
+                                                isExporting = true
+                                                scope.launch {
+                                                    try {
+                                                        ExportManager.exportContactStatementPdfAndShareAsync(
+                                                            context = context,
+                                                            shop = state.activeShop,
+                                                            contact = contact,
+                                                            sales = state.sales,
+                                                            purchases = state.purchases,
+                                                            payments = state.payments,
+                                                            language = lang
+                                                        ).onFailure { err ->
+                                                            Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    } finally {
+                                                        isExporting = false
+                                                    }
                                                 }
                                             },
                                             shape = RoundedCornerShape(8.dp),
@@ -760,19 +794,30 @@ fun ContactsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    ExportManager.exportContactStatementPdfAndShare(
-                        context = context,
-                        shop = state.activeShop,
-                        contact = stContact,
-                        sales = state.sales,
-                        purchases = state.purchases,
-                        payments = state.payments,
-                        language = lang
-                    ).onFailure { err ->
-                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                Button(
+                    enabled = !isExporting,
+                    onClick = {
+                        if (isExporting) return@Button
+                        isExporting = true
+                        scope.launch {
+                            try {
+                                ExportManager.exportContactStatementPdfAndShareAsync(
+                                    context = context,
+                                    shop = state.activeShop,
+                                    contact = stContact,
+                                    sales = state.sales,
+                                    purchases = state.purchases,
+                                    payments = state.payments,
+                                    language = lang
+                                ).onFailure { err ->
+                                    Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            } finally {
+                                isExporting = false
+                            }
+                        }
                     }
-                }) {
+                ) {
                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("PDF")
@@ -835,6 +880,8 @@ fun ReportsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExporting by remember { mutableStateOf(false) }
     val lang = state.language
     // Step 1: 3-Category Hub (selectedCategory == null) -> Step 2: Category Report Viewer
     var selectedCategory by remember { mutableStateOf<String?>(null) }
@@ -1604,33 +1651,42 @@ fun ReportsScreen(
                             }
                         }
                     }
-                    item {
+                    item(key = "report_standard_exports") {
                         val activeTitle = currentTitle ?: "Report"
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
+                                enabled = !isExporting,
                                 onClick = {
-                                    val res = if (selectedReport == "STATEMENTS") {
-                                        ExportManager.exportFinancialStatementsPdfAndShare(
-                                            context = context,
-                                            shop = state.activeShop,
-                                            reportTitle = if (selectedMonth == "ALL") "Financial Statements" else "Financial Statements ($selectedMonthLabel)",
-                                            sections = statementSections
-                                        )
-                                    } else {
-                                        ExportManager.exportReportPdfAndShare(
-                                            context = context,
-                                            shopName = state.activeShop.shopName,
-                                            reportTitle = activeTitle,
-                                            headers = headers,
-                                            rows = rows,
-                                            filterSummary = buildList {
-                                                add("Month: $selectedMonthLabel")
-                                                if (selectedUpdatedBy != "ALL") add("Updated By: $selectedUpdatedBy")
-                                            }.joinToString(" • ")
-                                        )
-                                    }
-                                    res.onFailure { err ->
-                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    if (isExporting) return@Button
+                                    isExporting = true
+                                    scope.launch {
+                                        try {
+                                            val res = if (selectedReport == "STATEMENTS") {
+                                                ExportManager.exportFinancialStatementsPdfAndShareAsync(
+                                                    context = context,
+                                                    shop = state.activeShop,
+                                                    reportTitle = if (selectedMonth == "ALL") "Financial Statements" else "Financial Statements ($selectedMonthLabel)",
+                                                    sections = statementSections
+                                                )
+                                            } else {
+                                                ExportManager.exportReportPdfAndShareAsync(
+                                                    context = context,
+                                                    shopName = state.activeShop.shopName,
+                                                    reportTitle = activeTitle,
+                                                    headers = headers,
+                                                    rows = rows,
+                                                    filterSummary = buildList {
+                                                        add("Month: $selectedMonthLabel")
+                                                        if (selectedUpdatedBy != "ALL") add("Updated By: $selectedUpdatedBy")
+                                                    }.joinToString(" • ")
+                                                )
+                                            }
+                                            res.onFailure { err ->
+                                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        } finally {
+                                            isExporting = false
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -1641,9 +1697,18 @@ fun ReportsScreen(
                                 Text("Export PDF")
                             }
                             OutlinedButton(
+                                enabled = !isExporting,
                                 onClick = {
-                                    ExportManager.exportCsvAndShare(context, activeTitle, headers, rows).onFailure { err ->
-                                        Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    if (isExporting) return@OutlinedButton
+                                    isExporting = true
+                                    scope.launch {
+                                        try {
+                                            ExportManager.exportCsvAndShareAsync(context, activeTitle, headers, rows).onFailure { err ->
+                                                Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        } finally {
+                                            isExporting = false
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -1687,14 +1752,23 @@ fun ReportsScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(
+                                        enabled = !isExporting,
                                         onClick = {
-                                            ExportManager.exportFinancialStatementsPdfAndShare(
-                                                context = context,
-                                                shop = state.activeShop,
-                                                reportTitle = if (selectedMonth == "ALL") secTitle else "$secTitle ($selectedMonthLabel)",
-                                                sections = listOf(secTitle to secRows)
-                                            ).onFailure { err ->
-                                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            if (isExporting) return@TextButton
+                                            isExporting = true
+                                            scope.launch {
+                                                try {
+                                                    ExportManager.exportFinancialStatementsPdfAndShareAsync(
+                                                        context = context,
+                                                        shop = state.activeShop,
+                                                        reportTitle = if (selectedMonth == "ALL") secTitle else "$secTitle ($selectedMonthLabel)",
+                                                        sections = listOf(secTitle to secRows)
+                                                    ).onFailure { err ->
+                                                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                } finally {
+                                                    isExporting = false
+                                                }
                                             }
                                         },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)

@@ -91,7 +91,7 @@ fun DashboardScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
             // 1. Executive Shop Banner
-            item {
+            item(key = "dashboard_hero") {
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -197,7 +197,7 @@ fun DashboardScreen(
             }
 
             // 2. Period Filter Strip
-            item {
+            item(key = "dashboard_periods") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -218,7 +218,7 @@ fun DashboardScreen(
             }
 
             // 3. All 12 Interactive KPI Cards (2-column grid, every card opens its filtered list!)
-            item {
+            item(key = "dashboard_kpis") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         KpiCard(
@@ -357,7 +357,7 @@ fun DashboardScreen(
 
             // 4. Low Stock Alert Strip (if any)
             if (state.lowStockProducts.isNotEmpty()) {
-                item {
+                item(key = "dashboard_low_stock") {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)),
                         shape = RoundedCornerShape(16.dp),
@@ -393,7 +393,7 @@ fun DashboardScreen(
             }
 
             // 5. Daily Sales Trend Chart
-            item {
+            item(key = "dashboard_sales_trend") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = CardDefaults.outlinedCardBorder(),
@@ -408,7 +408,7 @@ fun DashboardScreen(
             }
 
             // 6. Purchase vs Sales Chart
-            item {
+            item(key = "dashboard_purchase_vs_sales") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = CardDefaults.outlinedCardBorder(),
@@ -423,7 +423,7 @@ fun DashboardScreen(
             }
 
             // 7. Expenses by Category Breakdown
-            item {
+            item(key = "dashboard_expenses_cat") {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = CardDefaults.outlinedCardBorder(),
@@ -655,6 +655,6 @@ fun DashboardScreen(
                 }
             }
 
-        item { Spacer(Modifier.height(72.dp)) }
+        item(key = "dashboard_bottom_spacer") { Spacer(Modifier.height(72.dp)) }
     }
 }

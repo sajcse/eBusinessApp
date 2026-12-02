@@ -850,7 +850,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         var totalDeliverNow = 0L
                         var allDelivered = true
                         val updatedLines = mutableListOf<Map<String, Any>>()
-                        val movementPayloads = mutableListOf<Pair<String, Map<String, Any>>>()
+                        val movementPayloads = mutableListOf<Pair<String, MutableMap<String, Any>>>()
 
                         rawLines.forEachIndexed { idx, line ->
                             val pid = line["productId"] as? String ?: ""
@@ -900,9 +900,9 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 prodStockState[pid] = stockRes.newQuantity to locStocks
                                 deliveryCogs += stockRes.movementValuePaisa
 
-                                val movId = "mov_del_${saleId}_${now % 100000}_$idx"
+                                val movId = "mov_del_${saleId}_${now}_$idx"
                                 movementPayloads.add(
-                                    movId to mapOf(
+                                    movId to mutableMapOf<String, Any>(
                                         "shopId" to shop.id,
                                         "productId" to pid,
                                         "productName" to pname,
@@ -915,7 +915,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                         "locationTo" to "Customer",
                                         "referenceType" to "SALES_DELIVERY",
                                         "referenceId" to saleId,
-                                        "note" to "${if (allDelivered) "Delivery" else "Partial Delivery"} for $invoiceNo ($loc)",
+                                        "note" to "Delivery for $invoiceNo ($loc)",
                                         "dateEpochMs" to now,
                                         "lastUpdatedBy" to base.currentActorName(),
                                         "createdAt" to FieldValue.serverTimestamp()
@@ -925,6 +925,12 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         }
 
                         require(totalDeliverNow > 0L) { "Select at least 1 unit to deliver." }
+
+                        val deliveryLabel = if (allDelivered) "Delivery" else "Partial Delivery"
+                        for ((_, payload) in movementPayloads) {
+                            val loc = payload["locationFrom"] as? String ?: "Main Warehouse"
+                            payload["note"] = "$deliveryLabel for $invoiceNo ($loc)"
+                        }
 
                         // Commit all product updates & movement ledger records
                         for ((pid, pSnap) in prodSnaps) {
@@ -947,14 +953,14 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
 
                         if (deliveryCogs > 0L) {
                             val je = AccountingEngine.buildDeliveryCogsJournal(deliveryCogs)
-                            val jeId = "je_del_${saleId}_${now % 100000}"
+                            val jeId = "je_del_${saleId}_${now}"
                             base.writeJournalAndUpdateAccountsInTx(
                                 tx, uid, shop.id, accts, je,
                                 entryDocId = jeId,
                                 entryNumber = "JE-${(now % 100000L).toString().padStart(5, '0')}",
                                 referenceType = "SALES_DELIVERY",
                                 referenceId = saleId,
-                                description = "COGS on ${if (allDelivered) "Delivery" else "Partial Delivery"} $invoiceNo",
+                                description = "COGS on $deliveryLabel $invoiceNo",
                                 dateEpochMs = now,
                                 idempotencyKey = jeId
                             )
@@ -1077,9 +1083,9 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
 
                 @Suppress("UNCHECKED_CAST")
                 val rawLines = (saleSnap.get("lines") as? List<Map<String, Any?>>).orEmpty()
-                val prodSnaps = rawLines.associate { line ->
-                    val pid = line["productId"] as? String ?: ""
-                    pid to tx.get(base.shopSubCol(uid, shop.id, "products").document(pid))
+                val uniqueProductIds = rawLines.mapNotNull { (it["productId"] as? String)?.takeIf { id -> id.isNotBlank() } }.distinct()
+                val prodSnaps = uniqueProductIds.associateWith { pid ->
+                    tx.get(base.shopSubCol(uid, shop.id, "products").document(pid))
                 }
                 val custSnap = if (customerId.isNotBlank() && customerId != "walkin") {
                     tx.get(base.shopSubCol(uid, shop.id, "contacts").document(customerId))
@@ -1096,6 +1102,21 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     )
                 )
 
+                // Track mutable product state so multiple lines referencing the same SKU accumulate cleanly
+                val prodState = mutableMapOf<String, Triple<Long, Long, MutableMap<String, Long>>>()
+                val prodPrimaryLoc = mutableMapOf<String, String>()
+                val dirtyProdIds = mutableSetOf<String>()
+                for ((pid, pSnap) in prodSnaps) {
+                    if (pSnap.exists()) {
+                        val curStock = pSnap.getLong("currentStock") ?: 0L
+                        val curCost = pSnap.getLong("costPricePaisa") ?: 0L
+                        val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
+                        prodState[pid] = Triple(curStock, curCost, extractLocationStocks(pSnap, prodLoc, curStock))
+                        prodPrimaryLoc[pid] = prodLoc
+                    }
+                }
+                val movementPayloads = mutableListOf<Pair<String, Map<String, Any>>>()
+
                 // Restore physical stock into sale's location (only delivered units)
                 rawLines.forEachIndexed { idx, line ->
                     val pid = line["productId"] as? String ?: return@forEachIndexed
@@ -1105,28 +1126,17 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                     val qty = if (rawDelivered > 0L) rawDelivered else if (deliveredFlag) orderedQty else 0L
                     if (qty <= 0L) return@forEachIndexed
                     val lineCost = (line["unitCostPaisa"] as? Number)?.toLong() ?: 0L
-                    val pSnap = prodSnaps[pid] ?: return@forEachIndexed
-                    val curStock = pSnap.getLong("currentStock") ?: 0L
-                    val curCost = pSnap.getLong("costPricePaisa") ?: lineCost
-                    val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
+                    val st = prodState[pid] ?: return@forEachIndexed
+                    val (curStock, curCost, locStocks) = st
+                    val prodLoc = prodPrimaryLoc[pid] ?: "Main Warehouse"
                     val loc = saleLoc ?: prodLoc
-                    val locStocks = extractLocationStocks(pSnap, prodLoc, curStock)
 
                     val stockRes = InventoryEngine.applyStockIn(curStock, curCost, qty, if (lineCost > 0L) lineCost else curCost)
                     locStocks[loc] = (locStocks[loc] ?: 0L) + qty
-                    tx.update(
-                        pSnap.reference,
-                        mapOf(
-                            "currentStock" to stockRes.newQuantity,
-                            "costPricePaisa" to stockRes.newUnitCostPaisa,
-                            "locationStocks" to locStocks,
-                            "lastUpdatedBy" to base.currentActorName(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    tx.set(
-                        base.shopSubCol(uid, shop.id, "stock_movements").document("mov_sret_${saleId}_$idx"),
-                        mapOf(
+                    prodState[pid] = Triple(stockRes.newQuantity, stockRes.newUnitCostPaisa, locStocks)
+                    dirtyProdIds.add(pid)
+                    movementPayloads.add(
+                        "mov_sret_${saleId}_$idx" to mapOf(
                             "shopId" to shop.id,
                             "productId" to pid,
                             "productName" to pname,
@@ -1145,6 +1155,24 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     )
+                }
+
+                for (pid in dirtyProdIds) {
+                    val pSnap = prodSnaps[pid] ?: continue
+                    val (newQty, newCost, locStocks) = prodState[pid] ?: continue
+                    tx.update(
+                        pSnap.reference,
+                        mapOf(
+                            "currentStock" to newQty,
+                            "costPricePaisa" to newCost,
+                            "locationStocks" to locStocks,
+                            "lastUpdatedBy" to base.currentActorName(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                for ((movId, payload) in movementPayloads) {
+                    tx.set(base.shopSubCol(uid, shop.id, "stock_movements").document(movId), payload)
                 }
 
                 val invoiced = saleSnap.getBoolean("invoiced") ?: (status == SaleStatus.INVOICED.name)
@@ -1316,6 +1344,12 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
             val now = System.currentTimeMillis()
             AccountingEngine.checkFiscalLock(now, shop.fiscalLockEpochMs)
 
+            val relatedPayIds = if (action == "RETURN") {
+                base.findRelatedDocIdsByReferenceIds(uid, shop.id, "payments", listOf(purchaseId))
+            } else {
+                emptyList()
+            }
+
             base.db.runTransaction { tx ->
                 val poRef = base.shopSubCol(uid, shop.id, "purchases").document(purchaseId)
                 val poSnap = tx.get(poRef)
@@ -1326,6 +1360,8 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                 val subtotal = poSnap.getLong("subtotalPaisa") ?: 0L
                 val vat = poSnap.getLong("vatPaisa") ?: 0L
                 val total = poSnap.getLong("totalPaisa") ?: 0L
+                val paidPaisa = poSnap.getLong("paidPaisa") ?: 0L
+                val duePaisa = poSnap.getLong("duePaisa") ?: total
                 val billed = poSnap.getBoolean("billed") ?: false
 
                 @Suppress("UNCHECKED_CAST")
@@ -1388,7 +1424,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         var totalReceivedNow = 0L
                         var allFullyReceived = true
                         val updatedLines = mutableListOf<Map<String, Any>>()
-                        val movementPayloads = mutableListOf<Pair<String, Map<String, Any>>>()
+                        val movementPayloads = mutableListOf<Pair<String, MutableMap<String, Any>>>()
 
                         rawLines.forEachIndexed { idx, line ->
                             val pid = line["productId"] as? String ?: ""
@@ -1434,9 +1470,9 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                     prodPurchasePrice[pid] = unitPrice
                                     receivedValTotal += wacRes.movementValuePaisa
 
-                                    val movId = "mov_rec_${purchaseId}_${now % 100000}_$idx"
+                                    val movId = "mov_rec_${purchaseId}_${now}_$idx"
                                     movementPayloads.add(
-                                        movId to mapOf(
+                                        movId to mutableMapOf(
                                             "shopId" to shop.id,
                                             "productId" to pid,
                                             "productName" to pname,
@@ -1449,7 +1485,7 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                             "locationTo" to loc,
                                             "referenceType" to "PURCHASE_RECEIPT",
                                             "referenceId" to purchaseId,
-                                            "note" to "${if (allFullyReceived) "Goods Receipt" else "Partial Receipt"} for $poNo ($loc)",
+                                            "note" to "Goods Receipt for $poNo ($loc)",
                                             "dateEpochMs" to now,
                                             "lastUpdatedBy" to base.currentActorName(),
                                             "createdAt" to FieldValue.serverTimestamp()
@@ -1460,6 +1496,12 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         }
 
                         require(totalReceivedNow > 0L) { "Select at least 1 unit to receive." }
+
+                        val receiptLabel = if (allFullyReceived) "Goods Receipt" else "Partial Receipt"
+                        for ((_, payload) in movementPayloads) {
+                            val loc = payload["locationTo"] as? String ?: "Main Warehouse"
+                            payload["note"] = "$receiptLabel for $poNo ($loc)"
+                        }
 
                         for ((pid, pSnap) in prodSnaps) {
                             val newPurchasePrice = prodPurchasePrice[pid] ?: continue
@@ -1482,15 +1524,16 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
 
                         if (receivedValTotal > 0L) {
                             val je = AccountingEngine.buildPurchaseReceiptJournal(receivedValTotal)
+                            val jeId = "je_rec_${purchaseId}_${now}"
                             base.writeJournalAndUpdateAccountsInTx(
                                 tx, uid, shop.id, accts, je,
-                                entryDocId = "je_rec_${purchaseId}_${now % 100000}",
+                                entryDocId = jeId,
                                 entryNumber = "JE-${(now % 100000L).toString().padStart(5, '0')}",
                                 referenceType = "PURCHASE_RECEIPT",
                                 referenceId = purchaseId,
-                                description = "${if (allFullyReceived) "Goods Receipt" else "Partial Receipt"} $poNo — $vendorName",
+                                description = "$receiptLabel $poNo — $vendorName",
                                 dateEpochMs = now,
-                                idempotencyKey = "je_rec_${purchaseId}_${now % 100000}"
+                                idempotencyKey = jeId
                             )
                         }
                         tx.update(
@@ -1504,8 +1547,8 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         )
                     }
                     "BILL" -> {
-                        require(!billed && (status == PurchaseStatus.RECEIVED.name || status == PurchaseStatus.PARTIAL_RECEIVED.name)) {
-                            "Receive goods first before posting Vendor Bill."
+                        require(!billed && status == PurchaseStatus.RECEIVED.name) {
+                            "Receive all goods first before posting Vendor Bill."
                         }
                         val vendSnap = tx.get(base.shopSubCol(uid, shop.id, "contacts").document(vendorId))
                         val accts = base.readAccountsInTx(
@@ -1553,10 +1596,17 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                         require(status == PurchaseStatus.RECEIVED.name || status == PurchaseStatus.BILLED.name) {
                             "Only received or billed purchases can be returned."
                         }
-                        val prodSnaps = rawLines.associate { line ->
-                            val pid = line["productId"] as? String ?: ""
-                            pid to tx.get(base.shopSubCol(uid, shop.id, "products").document(pid))
+                        val uniqueProductIds = rawLines.mapNotNull { (it["productId"] as? String)?.takeIf { id -> id.isNotBlank() } }.distinct()
+                        val prodSnaps = uniqueProductIds.associateWith { pid ->
+                            tx.get(base.shopSubCol(uid, shop.id, "products").document(pid))
                         }
+                        val paySnaps = relatedPayIds.map { tx.get(base.shopSubCol(uid, shop.id, "payments").document(it)) }
+                        val latestVendorPay = paySnaps
+                            .filter { it.exists() && it.getString("direction") == "VENDOR_PAYMENT" }
+                            .maxByOrNull { it.getLong("dateEpochMs") ?: 0L }
+                        val refundAcct = latestVendorPay?.getString("fromAccountCode")?.takeIf { it.isNotBlank() }
+                            ?: ChartOfAccountsDefaults.CASH
+
                         val vendSnap = tx.get(base.shopSubCol(uid, shop.id, "contacts").document(vendorId))
                         val accts = base.readAccountsInTx(
                             tx, uid, shop.id,
@@ -1564,36 +1614,49 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                                 ChartOfAccountsDefaults.AP,
                                 ChartOfAccountsDefaults.STOCK_INTERIM,
                                 ChartOfAccountsDefaults.INVENTORY,
-                                ChartOfAccountsDefaults.INPUT_VAT
+                                ChartOfAccountsDefaults.INPUT_VAT,
+                                refundAcct
                             )
                         )
 
                         val poLoc = poSnap.getString("locationName")?.takeIf { it.isNotBlank() }
+                        val allowNegOverride = shop.allowNegativeStock &&
+                            PermissionGuard.hasPermission(role, Permission.OVERRIDE_NEGATIVE_STOCK, shop.rolePermissions)
+
+                        // Cache mutable product state in-tx so duplicate SKU lines don't clobber each other
+                        val prodState = mutableMapOf<String, Triple<Long, Long, MutableMap<String, Long>>>()
+                        val prodPrimaryLoc = mutableMapOf<String, String>()
+                        val dirtyProdIds = mutableSetOf<String>()
+                        for ((pid, pSnap) in prodSnaps) {
+                            if (pSnap.exists()) {
+                                val curStock = pSnap.getLong("currentStock") ?: 0L
+                                val curCost = pSnap.getLong("costPricePaisa") ?: 0L
+                                val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
+                                prodState[pid] = Triple(curStock, curCost, extractLocationStocks(pSnap, prodLoc, curStock))
+                                prodPrimaryLoc[pid] = prodLoc
+                            }
+                        }
+                        val movementPayloads = mutableListOf<Pair<String, Map<String, Any>>>()
+
                         rawLines.forEachIndexed { idx, line ->
                             val pid = line["productId"] as? String ?: return@forEachIndexed
                             val pname = line["productName"] as? String ?: "Item"
                             val recQty = (line["receivedQty"] as? Number)?.toLong() ?: 0L
                             if (recQty <= 0L) return@forEachIndexed
-                            val pSnap = prodSnaps[pid] ?: return@forEachIndexed
-                            val curStock = pSnap.getLong("currentStock") ?: 0L
-                            val curCost = pSnap.getLong("costPricePaisa") ?: 0L
-                            val prodLoc = pSnap.getString("locationName") ?: "Main Warehouse"
+                            val st = prodState[pid] ?: return@forEachIndexed
+                            val (curStock, curCost, locStocks) = st
+                            val prodLoc = prodPrimaryLoc[pid] ?: "Main Warehouse"
                             val loc = poLoc ?: prodLoc
-                            val locStocks = extractLocationStocks(pSnap, prodLoc, curStock)
+                            val locAvail = locStocks[loc] ?: 0L
+                            if (!allowNegOverride && locAvail < recQty) {
+                                throw IllegalStateException("Insufficient stock for $pname at $loc (available: $locAvail, return: $recQty).")
+                            }
                             val outRes = InventoryEngine.applyStockOut(curStock, curCost, recQty, shop.allowNegativeStock, role, shop.rolePermissions)
-                            locStocks[loc] = (locStocks[loc] ?: 0L) - recQty
-                            tx.update(
-                                pSnap.reference,
-                                mapOf(
-                                    "currentStock" to outRes.newQuantity,
-                                    "locationStocks" to locStocks,
-                                    "lastUpdatedBy" to base.currentActorName(),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            )
-                            tx.set(
-                                base.shopSubCol(uid, shop.id, "stock_movements").document("mov_pret_${purchaseId}_$idx"),
-                                mapOf(
+                            locStocks[loc] = locAvail - recQty
+                            prodState[pid] = Triple(outRes.newQuantity, curCost, locStocks)
+                            dirtyProdIds.add(pid)
+                            movementPayloads.add(
+                                "mov_pret_${purchaseId}_$idx" to mapOf(
                                     "shopId" to shop.id,
                                     "productId" to pid,
                                     "productName" to pname,
@@ -1614,18 +1677,44 @@ class ErpTradeRepository(private val base: ErpBaseRepository) {
                             )
                         }
 
-                        if (billed && vendSnap.exists()) {
-                            val oldDue = vendSnap.getLong("currentDuePaisa") ?: 0L
+                        for (pid in dirtyProdIds) {
+                            val pSnap = prodSnaps[pid] ?: continue
+                            val (newQty, _, locStocks) = prodState[pid] ?: continue
                             tx.update(
-                                vendSnap.reference,
+                                pSnap.reference,
                                 mapOf(
-                                    "currentDuePaisa" to maxOf(0L, oldDue - total),
+                                    "currentStock" to newQty,
+                                    "locationStocks" to locStocks,
                                     "lastUpdatedBy" to base.currentActorName(),
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             )
                         }
-                        val je = AccountingEngine.buildPurchaseReturnJournal(subtotal, vat, wasBilled = billed)
+                        for ((movId, payload) in movementPayloads) {
+                            tx.set(base.shopSubCol(uid, shop.id, "stock_movements").document(movId), payload)
+                        }
+
+                        val refundAmount = if (billed) paidPaisa.coerceIn(0L, total) else 0L
+                        val apReduction = if (billed) duePaisa.coerceIn(0L, maxOf(0L, total - refundAmount)) else 0L
+                        if (billed && apReduction > 0L && vendSnap.exists()) {
+                            val oldDue = vendSnap.getLong("currentDuePaisa") ?: 0L
+                            tx.update(
+                                vendSnap.reference,
+                                mapOf(
+                                    "currentDuePaisa" to maxOf(0L, oldDue - apReduction),
+                                    "lastUpdatedBy" to base.currentActorName(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                        val je = AccountingEngine.buildPurchaseReturnJournal(
+                            subtotalPaisa = subtotal,
+                            inputVatPaisa = vat,
+                            wasBilled = billed,
+                            refundAccountCode = refundAcct,
+                            refundAmountPaisa = refundAmount,
+                            apReductionPaisa = apReduction
+                        )
                         base.writeJournalAndUpdateAccountsInTx(
                             tx, uid, shop.id, accts, je,
                             entryDocId = "je_pret_$purchaseId",

@@ -1885,15 +1885,16 @@ class ErpFinanceRepository(private val base: ErpBaseRepository) {
                             val total = linkedOrderSnap.getLong("totalPaisa") ?: (oldPaid + oldDue)
                             val newPaid = maxOf(0L, oldPaid - amountPaisa)
                             val newDue = minOf(total, oldDue + amountPaisa)
-                            tx.update(
-                                linkedOrderSnap.reference,
-                                mapOf(
-                                    "paidPaisa" to newPaid,
-                                    "duePaisa" to newDue,
-                                    "lastUpdatedBy" to base.currentActorName(),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
+                            val updates = mutableMapOf<String, Any>(
+                                "paidPaisa" to newPaid,
+                                "duePaisa" to newDue,
+                                "lastUpdatedBy" to base.currentActorName(),
+                                "updatedAt" to FieldValue.serverTimestamp()
                             )
+                            if (direction == "CUSTOMER_RECEIPT" && newPaid == 0L) {
+                                updates["paymentMethod"] = PaymentMethod.CREDIT.name
+                            }
+                            tx.update(linkedOrderSnap.reference, updates)
                         }
                     }
 

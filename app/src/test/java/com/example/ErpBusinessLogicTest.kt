@@ -1252,6 +1252,134 @@ class ErpBusinessLogicTest {
         assertEquals(1_100_000L, monthly.closingCashPaisa)
         assertEquals(monthly.closingCashPaisa, monthly.openingCashPaisa + monthly.netCashFlowPaisa)
     }
+
+    @Test
+    fun `purchase return on partially paid billed purchase refunds paid account reduces remaining due and preserves trial balance`() {
+        val mixedReturnJe = AccountingEngine.buildPurchaseReturnJournal(
+            subtotalPaisa = 100_000L,
+            inputVatPaisa = 5_000L,
+            wasBilled = true,
+            refundAccountCode = ChartOfAccountsDefaults.BANK,
+            refundAmountPaisa = 40_000L,
+            apReductionPaisa = 65_000L
+        )
+        assertEquals(105_000L, mixedReturnJe.totalDebitPaisa)
+        assertEquals(105_000L, mixedReturnJe.totalCreditPaisa)
+        assertEquals(40_000L, mixedReturnJe.lines.first { it.accountCode == ChartOfAccountsDefaults.BANK }.debitPaisa)
+        assertEquals(65_000L, mixedReturnJe.lines.first { it.accountCode == ChartOfAccountsDefaults.AP }.debitPaisa)
+
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val before = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val prod = before.products.first()
+        val vendor = before.vendors.first()
+        val startVendDue = vendor.currentDuePaisa
+        val startBankBalance = before.accounts.first { it.code == ChartOfAccountsDefaults.BANK }.balancePaisa
+        val startApBalance = before.accounts.first { it.code == ChartOfAccountsDefaults.AP }.balancePaisa
+        val startStock = prod.stockAt("Main Store")
+
+        val unitPrice = 10_000L
+        val poNo = sandbox.createPurchaseOrder(
+            vendorId = vendor.id,
+            vendorName = vendor.name,
+            lines = listOf(com.example.data.remote.ErpTradeRepository.PurchaseLineInput(prod.id, prod.name, 10L, unitPrice)),
+            applyVat = true,
+            note = "Partially paid PO return test",
+            locationName = "Main Store"
+        ).getOrThrow()
+
+        val po = sandbox.snapshot(com.example.ui.state.ErpUiState()).purchases.first { it.poNumber == poNo }
+        assertTrue(sandbox.processPurchaseAction(po.id, "CONFIRM").isSuccess)
+        assertTrue(sandbox.processPurchaseAction(po.id, "RECEIVE_ALL").isSuccess)
+        assertTrue(sandbox.processPurchaseAction(po.id, "BILL").isSuccess)
+
+        val billedPo = sandbox.snapshot(com.example.ui.state.ErpUiState()).purchases.first { it.id == po.id }
+        val partialPay = 40_000L
+        assertTrue(sandbox.payVendor(vendor.id, vendor.name, po.id, "BANK", partialPay, "Partial vendor bank payment").isSuccess)
+
+        // Return full PO after partial payment: BANK gets 40,000 back; vendor due drops only by remaining 65,000
+        assertTrue(sandbox.processPurchaseAction(po.id, "RETURN").isSuccess)
+
+        val after = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val returnedPo = after.purchases.first { it.id == po.id }
+        assertEquals("RETURNED", returnedPo.status)
+        assertEquals(0L, returnedPo.duePaisa)
+        assertEquals(startVendDue, after.vendors.first { it.id == vendor.id }.currentDuePaisa)
+        assertEquals(startBankBalance, after.accounts.first { it.code == ChartOfAccountsDefaults.BANK }.balancePaisa)
+        assertEquals(startApBalance, after.accounts.first { it.code == ChartOfAccountsDefaults.AP }.balancePaisa)
+        assertEquals(startStock, after.products.first { it.id == prod.id }.stockAt("Main Store"))
+        assertEquals(after.statements.trialBalanceDebitPaisa, after.statements.trialBalanceCreditPaisa)
+    }
+
+    @Test
+    fun `partially received purchase order blocks billing until full quantity is received`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val before = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val vendor = before.vendors.first()
+        val prod = before.products.first()
+
+        val poNo = sandbox.createPurchaseOrder(
+            vendorId = vendor.id,
+            vendorName = vendor.name,
+            lines = listOf(com.example.data.remote.ErpTradeRepository.PurchaseLineInput(prod.id, prod.name, 10L, prod.purchasePricePaisa)),
+            applyVat = false,
+            note = "Partial PO bill gate test",
+            locationName = "Main Store"
+        ).getOrThrow()
+
+        val po = sandbox.snapshot(com.example.ui.state.ErpUiState()).purchases.first { it.poNumber == poNo }
+        assertTrue(sandbox.processPurchaseAction(po.id, "CONFIRM").isSuccess)
+        assertTrue(sandbox.processPurchaseAction(po.id, "RECEIVE_PARTIAL", mapOf(0 to 4L)).isSuccess)
+        assertEquals("PARTIAL_RECEIVED", sandbox.snapshot(com.example.ui.state.ErpUiState()).purchases.first { it.id == po.id }.status)
+
+        // Billing while PARTIAL_RECEIVED must be rejected
+        assertTrue(sandbox.processPurchaseAction(po.id, "BILL").isFailure)
+
+        // Complete receiving -> Billing now succeeds
+        assertTrue(sandbox.processPurchaseAction(po.id, "RECEIVE_PARTIAL", mapOf(0 to 6L)).isSuccess)
+        assertEquals("RECEIVED", sandbox.snapshot(com.example.ui.state.ErpUiState()).purchases.first { it.id == po.id }.status)
+        assertTrue(sandbox.processPurchaseAction(po.id, "BILL").isSuccess)
+    }
+
+    @Test
+    fun `deleting all customer payments on a sale restores due and resets payment method to CREDIT`() {
+        val sandbox = com.example.data.demo.DemoErpSandbox()
+        val before = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val prod = before.products.first { it.stockAt("Main Store") >= 5L }
+        val cust = before.customers.first()
+
+        val invNo = sandbox.createSale(
+            saleMode = "POS",
+            customerId = cust.id,
+            customerName = cust.name,
+            lines = listOf(com.example.data.remote.ErpTradeRepository.CartLineInput(prod.id, prod.name, 2L, prod.salesPricePaisa)),
+            applyVat = false,
+            cashPaidPaisa = 0L,
+            bankPaidPaisa = 0L,
+            mfsPaidPaisa = 0L,
+            note = "Credit payment delete test",
+            locationName = "Main Store"
+        ).getOrThrow()
+
+        val created = sandbox.snapshot(com.example.ui.state.ErpUiState()).sales.first { it.invoiceNumber == invNo }
+        assertEquals("CREDIT", created.paymentMethod)
+
+        assertTrue(sandbox.collectCustomerPayment(cust.id, cust.name, created.id, "CASH", created.totalPaisa, "Full cash payment").isSuccess)
+        val afterPay = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val paidSale = afterPay.sales.first { it.id == created.id }
+        assertEquals("CASH", paidSale.paymentMethod)
+        assertEquals(0L, paidSale.duePaisa)
+
+        val payRecord = afterPay.payments.first { it.referenceId == created.id }
+        assertEquals(1, sandbox.deletePayments(listOf(payRecord.id)).getOrThrow())
+
+        val afterDeletePay = sandbox.snapshot(com.example.ui.state.ErpUiState())
+        val revertedSale = afterDeletePay.sales.first { it.id == created.id }
+        assertEquals(0L, revertedSale.paidPaisa)
+        assertEquals(created.totalPaisa, revertedSale.duePaisa)
+        assertEquals("CREDIT", revertedSale.paymentMethod)
+        assertEquals(afterDeletePay.statements.trialBalanceDebitPaisa, afterDeletePay.statements.trialBalanceCreditPaisa)
+    }
 }
+
 
 

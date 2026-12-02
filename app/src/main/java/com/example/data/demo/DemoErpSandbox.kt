@@ -957,7 +957,7 @@ class DemoErpSandbox {
         val allowNegOverride = cur.shop.allowNegativeStock &&
             PermissionGuard.hasPermission(activeRole(), Permission.OVERRIDE_NEGATIVE_STOCK, cur.shop.rolePermissions)
 
-        for (input in lines) {
+        lines.forEachIndexed { idx, input ->
             val prod = updatedProducts[input.productId] ?: error("Product not found")
             val sub = MoneyUtils.computeLineSubtotalPaisa(input.quantity, input.unitPricePaisa)
             val disc = input.discountPaisa.coerceIn(0L, sub)
@@ -982,7 +982,7 @@ class DemoErpSandbox {
                 locStocks[safeLoc] = locAvail - input.quantity
                 cogs += res.movementValuePaisa
                 updatedProducts[prod.id] = prod.copy(currentStock = res.newQuantity, locationStocks = locStocks, lastUpdatedBy = currentActorName())
-                newMovs += StockMovement("mov_${saleId}_${prod.id}", cur.shop.id, prod.id, prod.name, "SALE_OUT", -input.quantity, res.newQuantity, prod.costPricePaisa, res.movementValuePaisa, safeLoc, "Customer", "POS_SALE", saleId, "POS $invoiceNo ($safeLoc)", now, nowTs(now), lastUpdatedBy = currentActorName())
+                newMovs += StockMovement("mov_${saleId}_$idx", cur.shop.id, prod.id, prod.name, "SALE_OUT", -input.quantity, res.newQuantity, prod.costPricePaisa, res.movementValuePaisa, safeLoc, "Customer", "POS_SALE", saleId, "POS $invoiceNo ($safeLoc)", now, nowTs(now), lastUpdatedBy = currentActorName())
             }
         }
         val net = subtotal - discount
@@ -1106,19 +1106,21 @@ class DemoErpSandbox {
                             deliveryCogs += res.movementValuePaisa
                             prodMap[p.id] = p.copy(currentStock = res.newQuantity, locationStocks = locStocks, lastUpdatedBy = actor)
                             movs += StockMovement(
-                                "mov_del_${saleId}_${now % 100000}_$idx",
+                                "mov_del_${saleId}_${now}_$idx",
                                 d.shop.id, p.id, p.name, "SALE_OUT", -deliverNow, res.newQuantity, p.costPricePaisa,
                                 res.movementValuePaisa, loc, "Customer", "SALES_DELIVERY", saleId,
-                                "${if (allDelivered) "Delivery" else "Partial Delivery"} ${sale.invoiceNumber} ($loc)",
+                                "Delivery ${sale.invoiceNumber} ($loc)",
                                 now, nowTs(now), lastUpdatedBy = actor
                             )
                         }
                         line.copy(deliveredQty = line.deliveredQty + deliverNow)
                     }
                     require(totalDeliverNow > 0L) { "Select at least 1 unit to deliver." }
+                    val delivPrefix = if (allDelivered) "Delivery" else "Partial Delivery"
+                    val finalizedMovs = movs.map { m -> m.copy(note = "$delivPrefix ${sale.invoiceNumber} (${m.locationFrom})") }
                     next = next.copy(
                         products = prodMap.values.toList(),
-                        stockMovements = movs + next.stockMovements,
+                        stockMovements = finalizedMovs + next.stockMovements,
                         sales = next.sales.map {
                             if (it.id == saleId) it.copy(
                                 lines = newLines,
@@ -1169,16 +1171,16 @@ class DemoErpSandbox {
             val actor = currentActorName()
             val prodMap = d.products.associateBy { it.id }.toMutableMap()
             val movs = mutableListOf<StockMovement>()
-            for (line in sale.lines) {
+            sale.lines.forEachIndexed { idx, line ->
                 val qty = line.effectiveDeliveredQty(sale.delivered)
-                if (qty <= 0L) continue
-                val p = prodMap[line.productId] ?: continue
+                if (qty <= 0L) return@forEachIndexed
+                val p = prodMap[line.productId] ?: return@forEachIndexed
                 val loc = sale.locationName.ifBlank { p.locationName }
                 val locStocks = p.normalizedLocationStocks().toMutableMap()
                 val res = InventoryEngine.applyStockIn(p.currentStock, p.costPricePaisa, qty, if (line.unitCostPaisa > 0L) line.unitCostPaisa else p.costPricePaisa)
                 locStocks[loc] = (locStocks[loc] ?: 0L) + qty
                 prodMap[p.id] = p.copy(currentStock = res.newQuantity, costPricePaisa = res.newUnitCostPaisa, locationStocks = locStocks, lastUpdatedBy = actor)
-                movs += StockMovement("mov_sret_${saleId}_${p.id}", d.shop.id, p.id, p.name, "SALE_RETURN_IN", qty, res.newQuantity, res.newUnitCostPaisa, res.movementValuePaisa, "Customer", loc, "SALES_RETURN", saleId, "Return ${sale.invoiceNumber} ($loc)", now, nowTs(now), lastUpdatedBy = actor)
+                movs += StockMovement("mov_sret_${saleId}_$idx", d.shop.id, p.id, p.name, "SALE_RETURN_IN", qty, res.newQuantity, res.newUnitCostPaisa, res.movementValuePaisa, "Customer", loc, "SALES_RETURN", saleId, "Return ${sale.invoiceNumber} ($loc)", now, nowTs(now), lastUpdatedBy = actor)
             }
             var next = d.copy(
                 products = prodMap.values.toList(),
@@ -1269,21 +1271,25 @@ class DemoErpSandbox {
                                 locStocks[loc] = (locStocks[loc] ?: 0L) + qty
                                 recVal += wac.movementValuePaisa
                                 prodMap[p.id] = p.copy(currentStock = wac.newQuantity, costPricePaisa = wac.newUnitCostPaisa, purchasePricePaisa = line.unitPricePaisa, locationStocks = locStocks, lastUpdatedBy = actor)
-                                movs += StockMovement("mov_rec_${purchaseId}_${now % 100000}_$idx", d.shop.id, p.id, p.name, "PURCHASE_IN", qty, wac.newQuantity, line.unitPricePaisa, wac.movementValuePaisa, po.vendorName, loc, "PURCHASE_RECEIPT", purchaseId, "${if (allDone) "Receipt" else "Partial Receipt"} ${po.poNumber} ($loc)", now, nowTs(now), lastUpdatedBy = actor)
+                                movs += StockMovement("mov_rec_${purchaseId}_${now}_$idx", d.shop.id, p.id, p.name, "PURCHASE_IN", qty, wac.newQuantity, line.unitPricePaisa, wac.movementValuePaisa, po.vendorName, loc, "PURCHASE_RECEIPT", purchaseId, "Receipt ${po.poNumber} ($loc)", now, nowTs(now), lastUpdatedBy = actor)
                             }
                         }
                         line.copy(receivedQty = line.receivedQty + qty)
                     }
                     require(totalRecNow > 0L) { "Select at least 1 unit to receive." }
+                    val recPrefix = if (allDone) "Receipt" else "Partial Receipt"
+                    val finalizedMovs = movs.map { m -> m.copy(note = "$recPrefix ${po.poNumber} (${m.locationTo})") }
                     next = next.copy(
                         products = prodMap.values.toList(),
-                        stockMovements = movs + next.stockMovements,
+                        stockMovements = finalizedMovs + next.stockMovements,
                         purchases = next.purchases.map { if (it.id == purchaseId) it.copy(lines = newLines, status = if (allDone) PurchaseStatus.RECEIVED.name else PurchaseStatus.PARTIAL_RECEIVED.name, lastUpdatedBy = actor) else it }
                     )
                     if (recVal > 0L) next = applyJournal(next, AccountingEngine.buildPurchaseReceiptJournal(recVal), "PURCHASE_RECEIPT", purchaseId, "${if (allDone) "Goods Receipt" else "Partial Receipt"} ${po.poNumber}", now)
                 }
                 "BILL" -> {
-                    require(!po.billed) { "Already billed." }
+                    require(!po.billed && po.status == PurchaseStatus.RECEIVED.name) {
+                        "Receive all goods first before posting Vendor Bill."
+                    }
                     next = applyJournal(next, AccountingEngine.buildVendorBillJournal(po.subtotalPaisa, po.vatPaisa, true), "VENDOR_BILL", purchaseId, "Vendor Bill ${po.poNumber}", now)
                     next = next.copy(
                         contacts = next.contacts.map { if (it.id == po.vendorId) it.copy(currentDuePaisa = it.currentDuePaisa + po.totalPaisa, lastUpdatedBy = actor) else it },
@@ -1291,24 +1297,55 @@ class DemoErpSandbox {
                     )
                 }
                 "RETURN" -> {
+                    require(po.status == PurchaseStatus.RECEIVED.name || po.status == PurchaseStatus.BILLED.name) {
+                        "Only received or billed purchases can be returned."
+                    }
+                    val allowNegOverride = d.shop.allowNegativeStock &&
+                        PermissionGuard.hasPermission(activeRole(), Permission.OVERRIDE_NEGATIVE_STOCK, d.shop.rolePermissions)
                     val prodMap = next.products.associateBy { it.id }.toMutableMap()
                     val movs = mutableListOf<StockMovement>()
-                    for (line in po.lines.filter { it.receivedQty > 0L }) {
-                        val p = prodMap[line.productId] ?: continue
+                    po.lines.forEachIndexed { idx, line ->
+                        if (line.receivedQty <= 0L) return@forEachIndexed
+                        val p = prodMap[line.productId] ?: return@forEachIndexed
                         val loc = po.locationName.ifBlank { p.locationName }
                         val locStocks = p.normalizedLocationStocks().toMutableMap()
+                        val locAvail = locStocks[loc] ?: 0L
+                        if (!allowNegOverride && locAvail < line.receivedQty) {
+                            throw IllegalStateException("Insufficient stock for ${p.name} at $loc (available: $locAvail, return: ${line.receivedQty}).")
+                        }
                         val out = InventoryEngine.applyStockOut(p.currentStock, p.costPricePaisa, line.receivedQty, d.shop.allowNegativeStock, activeRole(), d.shop.rolePermissions)
-                        locStocks[loc] = (locStocks[loc] ?: 0L) - line.receivedQty
+                        locStocks[loc] = locAvail - line.receivedQty
                         prodMap[p.id] = p.copy(currentStock = out.newQuantity, locationStocks = locStocks, lastUpdatedBy = actor)
-                        movs += StockMovement("mov_pret_${purchaseId}_${p.id}", d.shop.id, p.id, p.name, "PURCHASE_RETURN_OUT", -line.receivedQty, out.newQuantity, p.costPricePaisa, out.movementValuePaisa, loc, po.vendorName, "PURCHASE_RETURN", purchaseId, "Return ${po.poNumber} ($loc)", now, nowTs(now), lastUpdatedBy = actor)
+                        movs += StockMovement("mov_pret_${purchaseId}_$idx", d.shop.id, p.id, p.name, "PURCHASE_RETURN_OUT", -line.receivedQty, out.newQuantity, p.costPricePaisa, out.movementValuePaisa, loc, po.vendorName, "PURCHASE_RETURN", purchaseId, "Return ${po.poNumber} ($loc)", now, nowTs(now), lastUpdatedBy = actor)
                     }
+                    val refundAmount = if (po.billed) po.paidPaisa.coerceIn(0L, po.totalPaisa) else 0L
+                    val apReduction = if (po.billed) po.duePaisa.coerceIn(0L, maxOf(0L, po.totalPaisa - refundAmount)) else 0L
+                    val refundAcct = next.payments
+                        .filter { it.referenceId == purchaseId && it.direction == "VENDOR_PAYMENT" }
+                        .maxByOrNull { it.dateEpochMs }
+                        ?.fromAccountCode?.ifBlank { ChartOfAccountsDefaults.CASH }
+                        ?: ChartOfAccountsDefaults.CASH
                     next = next.copy(
                         products = prodMap.values.toList(),
                         stockMovements = movs + next.stockMovements,
-                        contacts = if (po.billed) next.contacts.map { if (it.id == po.vendorId) it.copy(currentDuePaisa = maxOf(0L, it.currentDuePaisa - po.totalPaisa), lastUpdatedBy = actor) else it } else next.contacts,
+                        contacts = if (po.billed && apReduction > 0L) next.contacts.map { if (it.id == po.vendorId) it.copy(currentDuePaisa = maxOf(0L, it.currentDuePaisa - apReduction), lastUpdatedBy = actor) else it } else next.contacts,
                         purchases = next.purchases.map { if (it.id == purchaseId) it.copy(status = PurchaseStatus.RETURNED.name, duePaisa = 0L, lastUpdatedBy = actor) else it }
                     )
-                    next = applyJournal(next, AccountingEngine.buildPurchaseReturnJournal(po.subtotalPaisa, po.vatPaisa, po.billed), "PURCHASE_RETURN", purchaseId, "Purchase Return ${po.poNumber}", now)
+                    next = applyJournal(
+                        next,
+                        AccountingEngine.buildPurchaseReturnJournal(
+                            subtotalPaisa = po.subtotalPaisa,
+                            inputVatPaisa = po.vatPaisa,
+                            wasBilled = po.billed,
+                            refundAccountCode = refundAcct,
+                            refundAmountPaisa = refundAmount,
+                            apReductionPaisa = apReduction
+                        ),
+                        "PURCHASE_RETURN",
+                        purchaseId,
+                        "Purchase Return ${po.poNumber}",
+                        now
+                    )
                 }
             }
             appendAudit(next, "PO_$action", "PURCHASE", purchaseId, "$action on ${po.poNumber}")
@@ -1859,15 +1896,25 @@ class DemoErpSandbox {
             if (delta == 0L) continue
             val locStocks = prod.normalizedLocationStocks().toMutableMap()
             val defaultLoc = prod.locationName.ifBlank { "Main Store" }
-            if (delta < 0L) {
-                val loc = mov.locationFrom.ifBlank { defaultLoc }
-                locStocks[loc] = (locStocks[loc] ?: 0L) + (-delta)
+            val newTotalStock = if (mov.movementType.startsWith("TRANSFER")) {
+                val transferQty = kotlin.math.abs(delta)
+                val fromL = mov.locationFrom.ifBlank { defaultLoc }
+                val toL = mov.locationTo.ifBlank { defaultLoc }
+                locStocks[fromL] = (locStocks[fromL] ?: 0L) + transferQty
+                locStocks[toL] = maxOf(0L, (locStocks[toL] ?: 0L) - transferQty)
+                prod.currentStock
             } else {
-                val loc = mov.locationTo.ifBlank { defaultLoc }
-                locStocks[loc] = maxOf(0L, (locStocks[loc] ?: 0L) - delta)
+                if (delta < 0L) {
+                    val loc = mov.locationFrom.ifBlank { defaultLoc }
+                    locStocks[loc] = (locStocks[loc] ?: 0L) + (-delta)
+                } else {
+                    val loc = mov.locationTo.ifBlank { defaultLoc }
+                    locStocks[loc] = maxOf(0L, (locStocks[loc] ?: 0L) - delta)
+                }
+                maxOf(0L, prod.currentStock - delta)
             }
             prodMap[prod.id] = prod.copy(
-                currentStock = maxOf(0L, prod.currentStock - delta),
+                currentStock = newTotalStock,
                 locationStocks = locStocks,
                 lastUpdatedBy = actor
             )
@@ -2085,9 +2132,12 @@ class DemoErpSandbox {
             val updatedSales = afterJournals.sales.map { s ->
                 val amt = saleRollbacks[s.id] ?: 0L
                 if (amt > 0L && s.status != SaleStatus.RETURNED.name && s.status != SaleStatus.CANCELLED.name) {
+                    val newPaid = maxOf(0L, s.paidPaisa - amt)
+                    val newDue = minOf(s.totalPaisa, s.duePaisa + amt)
                     s.copy(
-                        paidPaisa = maxOf(0L, s.paidPaisa - amt),
-                        duePaisa = minOf(s.totalPaisa, s.duePaisa + amt),
+                        paidPaisa = newPaid,
+                        duePaisa = newDue,
+                        paymentMethod = if (newPaid == 0L) PaymentMethod.CREDIT.name else s.paymentMethod,
                         lastUpdatedBy = actor
                     )
                 } else s

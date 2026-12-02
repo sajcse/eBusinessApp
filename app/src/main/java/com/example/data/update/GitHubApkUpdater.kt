@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,7 +100,7 @@ private sealed interface ApkVerificationResult {
 class AppUpdateController(private val appContext: Context) {
 
     companion object {
-        const val DEFAULT_GITHUB_REPO = "sajcse/eBusinessApp"
+        const val DEFAULT_GITHUB_REPO = "sajcse/eBusinessApp_release"
         private const val PREFS_NAME = "smart_shop_erp_updater"
         private const val KEY_GITHUB_REPO = "github_update_repo"
         private const val UPDATES_CACHE_DIR = "updates"
@@ -124,6 +125,7 @@ class AppUpdateController(private val appContext: Context) {
     val showDialog: StateFlow<Boolean> = _showDialog.asStateFlow()
 
     private var dismissedTagForSession: String? = null
+    private var hasAutoChecked: Boolean = false
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
     private var installJob: Job? = null
@@ -184,12 +186,9 @@ class AppUpdateController(private val appContext: Context) {
     }
 
     private fun loadInitialRepo(): String {
-        val saved = prefs.getString(KEY_GITHUB_REPO, null)?.trim().orEmpty()
-        if (saved.equals(DEFAULT_GITHUB_REPO, ignoreCase = true) && saved != DEFAULT_GITHUB_REPO) {
-            prefs.edit().putString(KEY_GITHUB_REPO, DEFAULT_GITHUB_REPO).apply()
-            return DEFAULT_GITHUB_REPO
+        if (prefs.contains(KEY_GITHUB_REPO)) {
+            prefs.edit().remove(KEY_GITHUB_REPO).apply()
         }
-        if (saved.isNotEmpty() && AppUpdateEngine.isValidRepoSlug(saved)) return saved
         return resolveBuildDefaultRepo()
     }
 
@@ -216,26 +215,13 @@ class AppUpdateController(private val appContext: Context) {
         }
     }
 
-    fun saveConfiguredRepo(rawInput: String): Result<String> {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) {
-            prefs.edit().remove(KEY_GITHUB_REPO).apply()
-            val resolved = resolveBuildDefaultRepo()
-            _configuredRepo.value = resolved
-            _uiState.value = if (resolved.isBlank()) UpdateUiState.NotConfigured else UpdateUiState.Idle
-            return Result.success(resolved)
-        }
-        val normalized = AppUpdateEngine.normalizeRepoSlug(trimmed)
-        if (!AppUpdateEngine.isValidRepoSlug(normalized)) {
-            return Result.failure(
-                IllegalArgumentException("Use owner/repo format (for example: $DEFAULT_GITHUB_REPO).")
-            )
-        }
-        prefs.edit().putString(KEY_GITHUB_REPO, normalized).apply()
-        _configuredRepo.value = normalized
+    fun saveConfiguredRepo(@Suppress("UNUSED_PARAMETER") rawInput: String): Result<String> {
+        prefs.edit().remove(KEY_GITHUB_REPO).apply()
+        val resolved = resolveBuildDefaultRepo()
+        _configuredRepo.value = resolved
         dismissedTagForSession = null
         _uiState.value = UpdateUiState.Idle
-        return Result.success(normalized)
+        return Result.success(resolved)
     }
 
     fun openUpdateDialog() {
@@ -260,12 +246,22 @@ class AppUpdateController(private val appContext: Context) {
         _showDialog.value = false
     }
 
-    fun checkForUpdates(scope: CoroutineScope, manual: Boolean) {
+    fun close() {
+        checkJob?.cancel()
+        downloadJob?.cancel()
+        installJob?.cancel()
+        controllerScope.cancel()
+    }
+
+    fun checkForUpdates(scope: CoroutineScope = controllerScope, manual: Boolean) {
         val repoSlug = _configuredRepo.value.trim()
         if (repoSlug.isEmpty() || !AppUpdateEngine.isValidRepoSlug(repoSlug)) {
             _uiState.value = UpdateUiState.NotConfigured
             return
         }
+        if (!manual && hasAutoChecked) return
+        if (!manual) hasAutoChecked = true
+
         if (_uiState.value is UpdateUiState.Downloading ||
             _uiState.value is UpdateUiState.Verifying ||
             _uiState.value is UpdateUiState.Installing
@@ -275,7 +271,7 @@ class AppUpdateController(private val appContext: Context) {
         }
 
         checkJob?.cancel()
-        checkJob = scope.launch {
+        checkJob = controllerScope.launch {
             _uiState.value = UpdateUiState.Checking(manual = manual)
             val result = withContext(Dispatchers.IO) {
                 cleanupOldCachedApks()
@@ -318,7 +314,7 @@ class AppUpdateController(private val appContext: Context) {
         }
     }
 
-    fun startDownload(scope: CoroutineScope, activityContext: Context, release: AppReleaseInfo) {
+    fun startDownload(scope: CoroutineScope = controllerScope, activityContext: Context, release: AppReleaseInfo) {
         if (!AppUpdateEngine.isTrustedDownloadUrl(release.apkDownloadUrl)) {
             _uiState.value = UpdateUiState.Error(
                 message = "Download blocked: untrusted APK host.",
@@ -330,7 +326,7 @@ class AppUpdateController(private val appContext: Context) {
 
         downloadJob?.cancel()
         _showDialog.value = true
-        downloadJob = scope.launch {
+        downloadJob = controllerScope.launch {
             _uiState.value = UpdateUiState.Downloading(
                 release = release,
                 downloadedBytes = 0L,
@@ -371,14 +367,14 @@ class AppUpdateController(private val appContext: Context) {
                         return@launch
                     }
                     is ApkVerificationResult.Valid -> {
-                        if (canInstallPackages(activityContext)) {
+                        if (canInstallPackages(appContext)) {
                             _uiState.value = UpdateUiState.ReadyToInstall(
                                 release = release,
                                 apkFile = downloadedFile,
                                 downloadedVersionName = verification.versionName,
                                 downloadedVersionCode = verification.versionCode
                             )
-                            launchApkInstaller(activityContext, downloadedFile)
+                            launchApkInstaller(appContext, downloadedFile)
                         } else {
                             _uiState.value = UpdateUiState.PermissionRequired(
                                 release = release,

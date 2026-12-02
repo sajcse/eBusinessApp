@@ -42,6 +42,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -195,31 +201,30 @@ fun LazyListScope.salesProductDetailReportItems(
         monthKeyFilter != "ALL" ||
         updatedByFilter != "ALL"
 
-    val productOptions = buildList {
-        add("ALL" to "All Products")
-        state.products.sortedBy { it.name.lowercase() }.forEach { p ->
-            add(p.id to if (p.sku.isNotBlank()) "${p.name} (${p.sku})" else p.name)
-        }
-    }
-    val customerNames = state.sales
-        .map { it.customerName.trim() }
-        .filter { it.isNotBlank() }
-        .distinct()
-        .sortedBy { it.lowercase() }
-    val customerOptions = listOf("ALL" to "All Customers") + customerNames.map { it to it }
-
     val selectedProductName = if (productIdFilter == "ALL") {
         "All"
     } else {
         state.products.firstOrNull { it.id == productIdFilter }?.name ?: "Product"
     }
 
-    val totalQtySold = rows.sumOf { it.line.quantity }
-    val totalSalesPaisa = rows.sumOf { it.line.lineTotalPaisa }
-    val totalProfitPaisa = rows.sumOf { it.profitPaisa }
-
     // All Filters on ONE Single Horizontal Line
     item(key = "sales_prod_detail_filters") {
+        val productOptions = remember(state.products) {
+            buildList {
+                add("ALL" to "All Products")
+                state.products.sortedBy { it.name.lowercase() }.forEach { p ->
+                    add(p.id to if (p.sku.isNotBlank()) "${p.name} (${p.sku})" else p.name)
+                }
+            }
+        }
+        val customerOptions = remember(state.sales) {
+            val names = state.sales
+                .map { it.customerName.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sortedBy { it.lowercase() }
+            listOf("ALL" to "All Customers") + names.map { it to it }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -280,6 +285,13 @@ fun LazyListScope.salesProductDetailReportItems(
 
     // Compact KPI Summary Strip
     item(key = "sales_prod_detail_kpis") {
+        val (totalQtySold, totalSalesPaisa, totalProfitPaisa) = remember(rows) {
+            Triple(
+                rows.sumOf { it.line.quantity },
+                rows.sumOf { it.line.lineTotalPaisa },
+                rows.sumOf { it.profitPaisa }
+            )
+        }
         CompactKpiSummaryBar(
             metrics = listOf(
                 Triple("Items", rows.size.toString(), CobaltBlue),
@@ -296,34 +308,49 @@ fun LazyListScope.salesProductDetailReportItems(
 
     // Export PDF & CSV + Reset Row
     item(key = "sales_prod_detail_exports") {
-        val headers = listOf(
-            "Invoice #", "Date", "Customer", "Product", "SKU",
-            "Qty", "Deliv", "Unit Price", "Discount", "Line Total",
-            "Est. Profit", "Status", "Updated By"
-        )
-        val tableRows = rows.map { r ->
-            listOf(
-                r.sale.invoiceNumber,
-                MoneyUtils.formatDateTime(r.sale.dateEpochMs),
-                r.sale.customerName,
-                r.line.productName,
-                r.sku.ifBlank { "—" },
-                "${r.line.quantity} ${r.unit}",
-                "${r.deliveredQty}",
-                MoneyUtils.formatBdt(r.line.unitPricePaisa, lang, false),
-                MoneyUtils.formatBdt(r.line.discountPaisa, lang, false),
-                MoneyUtils.formatBdt(r.line.lineTotalPaisa, lang, false),
-                MoneyUtils.formatBdt(r.profitPaisa, lang, false),
-                r.sale.status.replace("_", " "),
-                r.sale.lastUpdatedBy.ifBlank { "—" }
+        val scope = rememberCoroutineScope()
+        var isExporting by remember { mutableStateOf(false) }
+        val (totalQtySold, totalSalesPaisa, totalProfitPaisa) = remember(rows) {
+            Triple(
+                rows.sumOf { it.line.quantity },
+                rows.sumOf { it.line.lineTotalPaisa },
+                rows.sumOf { it.profitPaisa }
             )
         }
-        val filterSummary = buildList {
-            add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
-            if (productIdFilter != "ALL") add("Product: $selectedProductName")
-            if (customerFilter != "ALL") add("Customer: $customerFilter")
-            if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
-        }.joinToString(" • ")
+        val headers = remember {
+            listOf(
+                "Invoice #", "Date", "Customer", "Product", "SKU",
+                "Qty", "Deliv", "Unit Price", "Discount", "Line Total",
+                "Est. Profit", "Status", "Updated By"
+            )
+        }
+        val tableRows = remember(rows, lang) {
+            rows.map { r ->
+                listOf(
+                    r.sale.invoiceNumber,
+                    MoneyUtils.formatDateTime(r.sale.dateEpochMs),
+                    r.sale.customerName,
+                    r.line.productName,
+                    r.sku.ifBlank { "—" },
+                    "${r.line.quantity} ${r.unit}",
+                    "${r.deliveredQty}",
+                    MoneyUtils.formatBdt(r.line.unitPricePaisa, lang, false),
+                    MoneyUtils.formatBdt(r.line.discountPaisa, lang, false),
+                    MoneyUtils.formatBdt(r.line.lineTotalPaisa, lang, false),
+                    MoneyUtils.formatBdt(r.profitPaisa, lang, false),
+                    r.sale.status.replace("_", " "),
+                    r.sale.lastUpdatedBy.ifBlank { "—" }
+                )
+            }
+        }
+        val filterSummary = remember(monthKeyFilter, productIdFilter, selectedProductName, customerFilter, updatedByFilter) {
+            buildList {
+                add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
+                if (productIdFilter != "ALL") add("Product: $selectedProductName")
+                if (customerFilter != "ALL") add("Customer: $customerFilter")
+                if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
+            }.joinToString(" • ")
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -332,26 +359,34 @@ fun LazyListScope.salesProductDetailReportItems(
         ) {
             Button(
                 onClick = {
-                    ExportManager.exportReportPdfAndShare(
-                        context = context,
-                        shopName = state.activeShop.shopName,
-                        reportTitle = "Sales Report (Product Details)",
-                        headers = headers,
-                        rows = tableRows,
-                        filterSummary = filterSummary,
-                        summaryMetrics = listOf(
-                            "Line Items" to rows.size.toString(),
-                            "Total Qty Sold" to totalQtySold.toString(),
-                            "Total Sales" to MoneyUtils.formatBdt(totalSalesPaisa, lang),
-                            "Est. Gross Profit" to MoneyUtils.formatBdt(totalProfitPaisa, lang)
-                        ),
-                        columnWeights = listOf(0.95f, 0.95f, 1.1f, 1.35f, 0.65f, 0.6f, 0.5f, 0.8f, 0.7f, 0.85f, 0.8f, 0.75f, 0.85f),
-                        landscape = true
-                    ).onFailure { err ->
-                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@Button
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportReportPdfAndShareAsync(
+                                context = context,
+                                shopName = state.activeShop.shopName,
+                                reportTitle = "Sales Report (Product Details)",
+                                headers = headers,
+                                rows = tableRows,
+                                filterSummary = filterSummary,
+                                summaryMetrics = listOf(
+                                    "Line Items" to rows.size.toString(),
+                                    "Total Qty Sold" to totalQtySold.toString(),
+                                    "Total Sales" to MoneyUtils.formatBdt(totalSalesPaisa, lang),
+                                    "Est. Gross Profit" to MoneyUtils.formatBdt(totalProfitPaisa, lang)
+                                ),
+                                columnWeights = listOf(0.95f, 0.95f, 1.1f, 1.35f, 0.65f, 0.6f, 0.5f, 0.8f, 0.7f, 0.85f, 0.8f, 0.75f, 0.85f),
+                                landscape = true
+                            ).onFailure { err ->
+                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
-                enabled = rows.isNotEmpty(),
+                enabled = rows.isNotEmpty() && !isExporting,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f).height(44.dp).testTag("export_sales_product_pdf_button")
@@ -362,11 +397,19 @@ fun LazyListScope.salesProductDetailReportItems(
             }
             OutlinedButton(
                 onClick = {
-                    ExportManager.exportCsvAndShare(context, "Sales_Product_Details_Report", headers, tableRows).onFailure { err ->
-                        Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@OutlinedButton
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportCsvAndShareAsync(context, "Sales_Product_Details_Report", headers, tableRows).onFailure { err ->
+                                Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
-                enabled = rows.isNotEmpty(),
+                enabled = rows.isNotEmpty() && !isExporting,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f).height(44.dp).testTag("export_sales_product_csv_button")
@@ -585,32 +628,30 @@ fun LazyListScope.purchaseProductDetailReportItems(
         monthKeyFilter != "ALL" ||
         updatedByFilter != "ALL"
 
-    val productOptions = buildList {
-        add("ALL" to "All Products")
-        state.products.sortedBy { it.name.lowercase() }.forEach { p ->
-            add(p.id to if (p.sku.isNotBlank()) "${p.name} (${p.sku})" else p.name)
-        }
-    }
-    val vendorNames = state.purchases
-        .map { it.vendorName.trim() }
-        .filter { it.isNotBlank() }
-        .distinct()
-        .sortedBy { it.lowercase() }
-    val vendorOptions = listOf("ALL" to "All Vendors") + vendorNames.map { it to it }
-
     val selectedProductName = if (productIdFilter == "ALL") {
         "All"
     } else {
         state.products.firstOrNull { it.id == productIdFilter }?.name ?: "Product"
     }
 
-    val totalOrdered = rows.sumOf { it.line.orderedQty }
-    val totalReceived = rows.sumOf { it.line.receivedQty }
-    val totalPending = rows.sumOf { it.pendingQty }
-    val totalPurchasePaisa = rows.sumOf { it.line.lineTotalPaisa }
-
     // All Filters on ONE Single Horizontal Line
     item(key = "purchase_prod_detail_filters") {
+        val productOptions = remember(state.products) {
+            buildList {
+                add("ALL" to "All Products")
+                state.products.sortedBy { it.name.lowercase() }.forEach { p ->
+                    add(p.id to if (p.sku.isNotBlank()) "${p.name} (${p.sku})" else p.name)
+                }
+            }
+        }
+        val vendorOptions = remember(state.purchases) {
+            val names = state.purchases
+                .map { it.vendorName.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .sortedBy { it.lowercase() }
+            listOf("ALL" to "All Vendors") + names.map { it to it }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -671,6 +712,9 @@ fun LazyListScope.purchaseProductDetailReportItems(
 
     // Compact KPI Summary Strip
     item(key = "purchase_prod_detail_kpis") {
+        val totalOrdered = remember(rows) { rows.sumOf { it.line.orderedQty } }
+        val totalReceived = remember(rows) { rows.sumOf { it.line.receivedQty } }
+        val totalPurchasePaisa = remember(rows) { rows.sumOf { it.line.lineTotalPaisa } }
         CompactKpiSummaryBar(
             metrics = listOf(
                 Triple("Items", rows.size.toString(), CobaltBlue),
@@ -683,34 +727,46 @@ fun LazyListScope.purchaseProductDetailReportItems(
 
     // Export PDF & CSV + Reset Row
     item(key = "purchase_prod_detail_exports") {
-        val headers = listOf(
-            "PO #", "Date", "Vendor", "Product", "SKU",
-            "Ordered", "Received", "Pending", "Unit Cost", "Line Total",
-            "Location", "Status", "Updated By"
-        )
-        val tableRows = rows.map { r ->
+        val scope = rememberCoroutineScope()
+        var isExporting by remember { mutableStateOf(false) }
+        val totalOrdered = remember(rows) { rows.sumOf { it.line.orderedQty } }
+        val totalReceived = remember(rows) { rows.sumOf { it.line.receivedQty } }
+        val totalPending = remember(rows) { rows.sumOf { it.pendingQty } }
+        val totalPurchasePaisa = remember(rows) { rows.sumOf { it.line.lineTotalPaisa } }
+        val headers = remember {
             listOf(
-                r.purchase.poNumber,
-                MoneyUtils.formatDateTime(r.purchase.dateEpochMs),
-                r.purchase.vendorName,
-                r.line.productName,
-                r.sku.ifBlank { "—" },
-                "${r.line.orderedQty} ${r.unit}",
-                "${r.line.receivedQty}",
-                "${r.pendingQty}",
-                MoneyUtils.formatBdt(r.line.unitPricePaisa, lang, false),
-                MoneyUtils.formatBdt(r.line.lineTotalPaisa, lang, false),
-                r.purchase.locationName.ifBlank { "Main Warehouse" },
-                r.purchase.status.replace("_", " "),
-                r.purchase.lastUpdatedBy.ifBlank { "—" }
+                "PO #", "Date", "Vendor", "Product", "SKU",
+                "Ordered", "Received", "Pending", "Unit Cost", "Line Total",
+                "Location", "Status", "Updated By"
             )
         }
-        val filterSummary = buildList {
-            add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
-            if (productIdFilter != "ALL") add("Product: $selectedProductName")
-            if (vendorFilter != "ALL") add("Vendor: $vendorFilter")
-            if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
-        }.joinToString(" • ")
+        val tableRows = remember(rows, lang) {
+            rows.map { r ->
+                listOf(
+                    r.purchase.poNumber,
+                    MoneyUtils.formatDateTime(r.purchase.dateEpochMs),
+                    r.purchase.vendorName,
+                    r.line.productName,
+                    r.sku.ifBlank { "—" },
+                    "${r.line.orderedQty} ${r.unit}",
+                    "${r.line.receivedQty}",
+                    "${r.pendingQty}",
+                    MoneyUtils.formatBdt(r.line.unitPricePaisa, lang, false),
+                    MoneyUtils.formatBdt(r.line.lineTotalPaisa, lang, false),
+                    r.purchase.locationName.ifBlank { "Main Warehouse" },
+                    r.purchase.status.replace("_", " "),
+                    r.purchase.lastUpdatedBy.ifBlank { "—" }
+                )
+            }
+        }
+        val filterSummary = remember(monthKeyFilter, productIdFilter, selectedProductName, vendorFilter, updatedByFilter) {
+            buildList {
+                add("Month: ${InventoryReportEngine.formatMonthLabel(monthKeyFilter)}")
+                if (productIdFilter != "ALL") add("Product: $selectedProductName")
+                if (vendorFilter != "ALL") add("Vendor: $vendorFilter")
+                if (updatedByFilter != "ALL") add("Updated By: $updatedByFilter")
+            }.joinToString(" • ")
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -719,27 +775,35 @@ fun LazyListScope.purchaseProductDetailReportItems(
         ) {
             Button(
                 onClick = {
-                    ExportManager.exportReportPdfAndShare(
-                        context = context,
-                        shopName = state.activeShop.shopName,
-                        reportTitle = "Purchase Report (Product Details)",
-                        headers = headers,
-                        rows = tableRows,
-                        filterSummary = filterSummary,
-                        summaryMetrics = listOf(
-                            "Line Items" to rows.size.toString(),
-                            "Ordered Qty" to totalOrdered.toString(),
-                            "Received Qty" to totalReceived.toString(),
-                            "Pending Qty" to totalPending.toString(),
-                            "Total Purchase" to MoneyUtils.formatBdt(totalPurchasePaisa, lang)
-                        ),
-                        columnWeights = listOf(0.9f, 0.95f, 1.1f, 1.35f, 0.65f, 0.65f, 0.6f, 0.55f, 0.8f, 0.85f, 0.95f, 0.75f, 0.85f),
-                        landscape = true
-                    ).onFailure { err ->
-                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@Button
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportReportPdfAndShareAsync(
+                                context = context,
+                                shopName = state.activeShop.shopName,
+                                reportTitle = "Purchase Report (Product Details)",
+                                headers = headers,
+                                rows = tableRows,
+                                filterSummary = filterSummary,
+                                summaryMetrics = listOf(
+                                    "Line Items" to rows.size.toString(),
+                                    "Ordered Qty" to totalOrdered.toString(),
+                                    "Received Qty" to totalReceived.toString(),
+                                    "Pending Qty" to totalPending.toString(),
+                                    "Total Purchase" to MoneyUtils.formatBdt(totalPurchasePaisa, lang)
+                                ),
+                                columnWeights = listOf(0.9f, 0.95f, 1.1f, 1.35f, 0.65f, 0.65f, 0.6f, 0.55f, 0.8f, 0.85f, 0.95f, 0.75f, 0.85f),
+                                landscape = true
+                            ).onFailure { err ->
+                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
-                enabled = rows.isNotEmpty(),
+                enabled = rows.isNotEmpty() && !isExporting,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f).height(44.dp).testTag("export_purchase_product_pdf_button")
@@ -750,11 +814,19 @@ fun LazyListScope.purchaseProductDetailReportItems(
             }
             OutlinedButton(
                 onClick = {
-                    ExportManager.exportCsvAndShare(context, "Purchase_Product_Details_Report", headers, tableRows).onFailure { err ->
-                        Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return@OutlinedButton
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportCsvAndShareAsync(context, "Purchase_Product_Details_Report", headers, tableRows).onFailure { err ->
+                                Toast.makeText(context, "CSV export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 },
-                enabled = rows.isNotEmpty(),
+                enabled = rows.isNotEmpty() && !isExporting,
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f).height(44.dp).testTag("export_purchase_product_csv_button")

@@ -91,7 +91,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -736,10 +738,12 @@ fun AccountingScreen(
     onDeleteJournals: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExporting by remember { mutableStateOf(false) }
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val canDeleteAccounting = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_ACCOUNTING, state.activeShop.rolePermissions)
-    var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var tab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
     var showJournalDialog by remember { mutableStateOf(false) }
     var showTransferDialog by remember { mutableStateOf(false) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
@@ -814,21 +818,6 @@ fun AccountingScreen(
         }
     }
 
-    // Audit Trail Filter
-    var auditUpdatedByFilter by remember { mutableStateOf("ALL") }
-    val auditUpdatedByOptions = remember(state.auditLogs, state.staff, state.activeUserDisplayName) {
-        collectUpdatedByOptions(
-            recordValues = state.auditLogs.map { it.lastUpdatedBy },
-            staffNames = state.staff.map { it.name },
-            activeUserName = state.activeUserDisplayName
-        )
-    }
-    val filteredAuditLogs = remember(state.auditLogs, auditUpdatedByFilter) {
-        state.auditLogs.filter { log ->
-            matchesUpdatedBy(log.lastUpdatedBy, auditUpdatedByFilter)
-        }
-    }
-
     Column(Modifier.fillMaxSize()) {
         SubScreenTopBar(
             title = ErpStrings.accounting(lang),
@@ -846,7 +835,6 @@ fun AccountingScreen(
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Accounts", maxLines = 1) })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Journals", maxLines = 1) })
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Statements", maxLines = 1) })
-            Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Audit", maxLines = 1) })
         }
 
         when (tab) {
@@ -1184,19 +1172,28 @@ fun AccountingScreen(
                 val cashFlowSection = sections[3]
 
                 fun exportPdf(title: String, exportSections: List<Pair<String, List<Pair<String, String>>>>) {
-                    ExportManager.exportFinancialStatementsPdfAndShare(
-                        context = context,
-                        shop = state.activeShop,
-                        reportTitle = title,
-                        sections = exportSections
-                    ).onFailure { err ->
-                        Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                    if (isExporting) return
+                    isExporting = true
+                    scope.launch {
+                        try {
+                            ExportManager.exportFinancialStatementsPdfAndShareAsync(
+                                context = context,
+                                shop = state.activeShop,
+                                reportTitle = title,
+                                sections = exportSections
+                            ).onFailure { err ->
+                                Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        } finally {
+                            isExporting = false
+                        }
                     }
                 }
 
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
                         Button(
+                            enabled = !isExporting,
                             onClick = {
                                 exportPdf(
                                     title = "Financial Statements",
@@ -1245,88 +1242,6 @@ fun AccountingScreen(
                             onExportPdf = { exportPdf("Cash Flow Summary", listOf(cashFlowSection)) },
                             exportTestTag = "export_cash_flow_pdf"
                         )
-                    }
-                    item { Spacer(Modifier.height(24.dp)) }
-                }
-            }
-            3 -> {
-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                if (auditUpdatedByFilter == "ALL") "Accounting & System Audit Trail (${state.auditLogs.size})"
-                                else "Showing ${filteredAuditLogs.size} of ${state.auditLogs.size} Audit Logs",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            ReportFilterDropdown(
-                                label = "Updated By",
-                                selectedValue = if (auditUpdatedByFilter == "ALL") "All Users" else auditUpdatedByFilter,
-                                icon = Icons.Filled.Person,
-                                options = auditUpdatedByOptions,
-                                selectedKey = auditUpdatedByFilter,
-                                isActive = auditUpdatedByFilter != "ALL",
-                                onSelect = { auditUpdatedByFilter = it },
-                                testTag = "audit_updated_by_filter",
-                                compact = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                    if (state.auditLogs.isEmpty()) {
-                        item {
-                            EmptyStateCard(
-                                Icons.Filled.AccountBalance,
-                                "No audit logs yet",
-                                "Every transaction, edit, and deletion is recorded here."
-                            )
-                        }
-                    } else if (filteredAuditLogs.isEmpty()) {
-                        item {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                EmptyStateCard(
-                                    Icons.Filled.AccountBalance,
-                                    "No matching audit logs",
-                                    "No audit entries matched Updated By: $auditUpdatedByFilter."
-                                )
-                                OutlinedButton(onClick = { auditUpdatedByFilter = "ALL" }) {
-                                    Text("Show All Audit Logs")
-                                }
-                            }
-                        }
-                    } else {
-                        items(filteredAuditLogs, key = { it.id }) { log ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = CardDefaults.outlinedCardBorder(),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${log.module} • ${log.action}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        StatusPill(log.actorRole, CobaltBlue)
-                                    }
-                                    Text(log.summary, style = MaterialTheme.typography.bodySmall)
-                                    if (log.reason.isNotBlank()) {
-                                        Text("Reason: ${log.reason}", style = MaterialTheme.typography.labelSmall, color = RoyalBlue)
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        LastUpdatedByTag(log.lastUpdatedBy)
-                                        log.createdAt?.toDate()?.time?.let { t ->
-                                            Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                     item { Spacer(Modifier.height(24.dp)) }
                 }
@@ -1542,6 +1457,8 @@ fun ExpensesScreen(
     onDeleteExpenses: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExporting by remember { mutableStateOf(false) }
     val lang = state.language
     val paymentMethods = remember(state.activeShop.paymentMethods) { state.activeShop.effectivePaymentMethods() }
     val canDeleteExpenses = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_EXPENSES, state.activeShop.rolePermissions)
@@ -2619,9 +2536,18 @@ fun ExpensesScreen(
                                                     }
                                                 }
                                                 OutlinedButton(
+                                                    enabled = !isExporting,
                                                     onClick = {
-                                                        ExportManager.exportExpensePdfAndShare(context, state.activeShop, exp, lang).onFailure { err ->
-                                                            Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                        if (isExporting) return@OutlinedButton
+                                                        isExporting = true
+                                                        scope.launch {
+                                                            try {
+                                                                ExportManager.exportExpensePdfAndShareAsync(context, state.activeShop, exp, lang).onFailure { err ->
+                                                                    Toast.makeText(context, "PDF export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            } finally {
+                                                                isExporting = false
+                                                            }
                                                         }
                                                     },
                                                     shape = btnShape,

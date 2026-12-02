@@ -169,7 +169,7 @@ class AppUpdateEngineTest {
                   "name": "eBusinessApp-v1.0.1.apk",
                   "size": 15000000,
                   "digest": "sha256:$assetDigest",
-                  "browser_download_url": "https://github.com/sajcse/eBusinessApp/releases/download/v1.0.1/eBusinessApp-v1.0.1.apk"
+                  "browser_download_url": "https://github.com/sajcse/eBusinessApp_release/releases/download/v1.0.1/eBusinessApp-v1.0.1.apk"
                 }
               ]
             }

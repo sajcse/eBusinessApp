@@ -69,6 +69,8 @@ class ErpViewModel(
 
     private var observedShopId: String? = null
     private val shopListenerJobs = mutableListOf<Job>()
+    private val loadedStreams = mutableSetOf<String>()
+    private val activeActionKeys = mutableSetOf<String>()
     private var profileListenerJob: Job? = null
     private var shopsListenerJob: Job? = null
     private var analyticsJob: Job? = null
@@ -162,8 +164,13 @@ class ErpViewModel(
                     .collect { shops ->
                         val activeId = _uiState.value.userProfile?.activeShopId?.ifBlank { observedShopId } ?: observedShopId
                         val currentShop = shops.firstOrNull { it.id == activeId } ?: shops.firstOrNull() ?: Shop()
-                        _uiState.update {
-                            it.copy(shops = shops, activeShop = currentShop, loading = false)
+                        _uiState.update { prev ->
+                            val shouldStopLoading = observedShopId == null && shops.isEmpty()
+                            prev.copy(
+                                shops = shops,
+                                activeShop = currentShop,
+                                loading = if (shouldStopLoading) false else prev.loading
+                            )
                         }
                     }
             }
@@ -195,20 +202,23 @@ class ErpViewModel(
     private fun attachShopStreams(shopId: String) {
         val repo = baseRepo ?: return
         if (observedShopId == shopId) return
+        val shopIdForRun = shopId
         val isSwitchingShops = observedShopId != null
         shopListenerJobs.forEach { it.cancel() }
         shopListenerJobs.clear()
+        loadedStreams.clear()
         analyticsJob?.cancel()
-        observedShopId = shopId
+        observedShopId = shopIdForRun
 
         // Immediately clear previous shop's transactions, lists, and analytics so a newly created
         // or switched shop always opens cleanly without stale data flashing from another shop.
         if (isSwitchingShops) {
             _uiState.update { prev ->
-                val targetShop = prev.shops.firstOrNull { it.id == shopId } ?: prev.activeShop
+                val targetShop = prev.shops.firstOrNull { it.id == shopIdForRun } ?: prev.activeShop
                 prev.withProducts(emptyList())
                     .withContacts(emptyList())
                     .copy(
+                        loading = true,
                         activeShop = targetShop,
                         categories = emptyList(),
                         stockMovements = emptyList(),
@@ -231,6 +241,14 @@ class ErpViewModel(
             }
         }
 
+        // Safety net so initial spinner never hangs if one Firestore listener is delayed offline
+        shopListenerJobs += viewModelScope.launch {
+            delay(3_000L)
+            if (observedShopId == shopIdForRun && _uiState.value.loading) {
+                _uiState.update { it.copy(loading = false) }
+            }
+        }
+
         fun <T> launchStream(
             tag: String,
             flow: kotlinx.coroutines.flow.Flow<List<T>>,
@@ -244,7 +262,16 @@ class ErpViewModel(
                     .flowOn(Dispatchers.Default)
                     .catch { handleStreamError(tag, it) }
                     .collect { sortedList ->
-                        _uiState.update { state -> onData(state, sortedList).copy(loading = false, errorMessage = null) }
+                        if (observedShopId != shopIdForRun) return@collect
+                        loadedStreams += tag
+                        val coreReady = loadedStreams.containsAll(CORE_STREAMS)
+                        _uiState.update { state ->
+                            val updated = onData(state, sortedList)
+                            updated.copy(
+                                loading = if (coreReady) false else updated.loading,
+                                errorMessage = null
+                            )
+                        }
                         if (affectsAnalytics) {
                             scheduleAnalyticsRecompute()
                         }
@@ -387,15 +414,24 @@ class ErpViewModel(
         _uiState.update { it.copy(snackbarMessage = message) }
     }
 
-    private fun runAction(successMessage: String, block: suspend () -> Result<Any>) {
+    private fun runAction(
+        successMessage: String,
+        actionKey: String = successMessage,
+        block: suspend () -> Result<Any>
+    ) {
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val res = block()
-            res.onSuccess {
-                if (isDemo) syncDemoState()
-                showSnackbar(successMessage)
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Operation failed")
+            try {
+                syncActiveActor()
+                val res = block()
+                res.onSuccess {
+                    if (isDemo) syncDemoState()
+                    showSnackbar(successMessage)
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Operation failed")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -465,28 +501,34 @@ class ErpViewModel(
         customPayments: List<Pair<String, Long>> = emptyList(),
         referenceNumber: String = ""
     ) {
+        val actionKey = "create_sale"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.createSale(
-                saleMode, customerId, customerName, lines, applyVat,
-                cashPaidPaisa, bankPaidPaisa, mfsPaidPaisa, note, locationName, customPayments, referenceNumber
-            ) ?: tradeRepo!!.createSale(
-                s.activeShop, s.activeRole, saleMode, customerId, customerName,
-                lines, applyVat, cashPaidPaisa, bankPaidPaisa, mfsPaidPaisa, note, locationName, customPayments, referenceNumber
-            )
-            res.onSuccess { inv ->
-                if (isDemo) syncDemoState()
-                val paidNow = customPayments.sumOf { it.second } + cashPaidPaisa + bankPaidPaisa + mfsPaidPaisa
-                showSnackbar(
-                    when {
-                        saleMode == "POS" && paidNow == 0L -> "Quick POS $inv ready — tap 'Collect Due' to receive payment"
-                        saleMode == "POS" -> "Quick POS $inv completed"
-                        else -> "Sales Order $inv created"
-                    }
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.createSale(
+                    saleMode, customerId, customerName, lines, applyVat,
+                    cashPaidPaisa, bankPaidPaisa, mfsPaidPaisa, note, locationName, customPayments, referenceNumber
+                ) ?: tradeRepo!!.createSale(
+                    s.activeShop, s.activeRole, saleMode, customerId, customerName,
+                    lines, applyVat, cashPaidPaisa, bankPaidPaisa, mfsPaidPaisa, note, locationName, customPayments, referenceNumber
                 )
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to save sale")
+                res.onSuccess { inv ->
+                    if (isDemo) syncDemoState()
+                    val paidNow = customPayments.sumOf { it.second } + cashPaidPaisa + bankPaidPaisa + mfsPaidPaisa
+                    showSnackbar(
+                        when {
+                            saleMode == "POS" && paidNow == 0L -> "Quick POS $inv ready — tap 'Collect Due' to receive payment"
+                            saleMode == "POS" -> "Quick POS $inv completed"
+                            else -> "Sales Order $inv created"
+                        }
+                    )
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to save sale")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -495,13 +537,19 @@ class ErpViewModel(
         saleId: String,
         action: String,
         customDeliveryQtys: Map<Int, Long> = emptyMap()
-    ) = runAction(if (action == "DELIVER_PARTIAL") "Partial delivery recorded" else "Sales order updated ($action)") {
+    ) = runAction(
+        successMessage = if (action == "DELIVER_PARTIAL") "Partial delivery recorded" else "Sales order updated ($action)",
+        actionKey = "sale_action_${saleId}_$action"
+    ) {
         val s = _uiState.value
         demoSandbox?.advanceSalesOrder(saleId, action, customDeliveryQtys)
             ?: tradeRepo!!.advanceSalesOrder(s.activeShop, s.activeRole, saleId, action, customDeliveryQtys)
     }
 
-    fun returnSale(saleId: String) = runAction("Sales return processed & reversed") {
+    fun returnSale(saleId: String) = runAction(
+        successMessage = "Sales return processed & reversed",
+        actionKey = "return_sale_$saleId"
+    ) {
         val s = _uiState.value
         demoSandbox?.returnSale(saleId)
             ?: tradeRepo!!.returnSale(s.activeShop, s.activeRole, saleId)
@@ -509,16 +557,22 @@ class ErpViewModel(
 
     fun deleteSales(saleIds: List<String>, reason: String = "") {
         if (saleIds.isEmpty()) return
+        val actionKey = "delete_sales"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.deleteSales(saleIds, reason)
-                ?: tradeRepo!!.deleteSales(s.activeShop, s.activeRole, saleIds, reason)
-            res.onSuccess { count ->
-                if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count sale transaction(s)")
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to delete sales")
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.deleteSales(saleIds, reason)
+                    ?: tradeRepo!!.deleteSales(s.activeShop, s.activeRole, saleIds, reason)
+                res.onSuccess { count ->
+                    if (isDemo) syncDemoState()
+                    showSnackbar("Deleted $count sale transaction(s)")
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to delete sales")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -533,16 +587,22 @@ class ErpViewModel(
         note: String,
         locationName: String = _uiState.value.activeShop.effectiveLocations().firstOrNull() ?: "Main Warehouse"
     ) {
+        val actionKey = "create_po"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.createPurchaseOrder(vendorId, vendorName, lines, applyVat, note, locationName)
-                ?: tradeRepo!!.createPurchaseOrder(s.activeShop, s.activeRole, vendorId, vendorName, lines, applyVat, note, locationName)
-            res.onSuccess { po ->
-                if (isDemo) syncDemoState()
-                showSnackbar("Purchase Order $po created")
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to create PO")
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.createPurchaseOrder(vendorId, vendorName, lines, applyVat, note, locationName)
+                    ?: tradeRepo!!.createPurchaseOrder(s.activeShop, s.activeRole, vendorId, vendorName, lines, applyVat, note, locationName)
+                res.onSuccess { po ->
+                    if (isDemo) syncDemoState()
+                    showSnackbar("Purchase Order $po created")
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to create PO")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -551,7 +611,10 @@ class ErpViewModel(
         purchaseId: String,
         action: String,
         customReceiveQtys: Map<Int, Long> = emptyMap()
-    ) = runAction(if (action == "RECEIVE_PARTIAL") "Partial goods receipt recorded" else "Purchase updated ($action)") {
+    ) = runAction(
+        successMessage = if (action == "RECEIVE_PARTIAL") "Partial goods receipt recorded" else "Purchase updated ($action)",
+        actionKey = "purchase_action_${purchaseId}_$action"
+    ) {
         val s = _uiState.value
         demoSandbox?.processPurchaseAction(purchaseId, action, customReceiveQtys)
             ?: tradeRepo!!.processPurchaseAction(s.activeShop, s.activeRole, purchaseId, action, customReceiveQtys)
@@ -559,16 +622,22 @@ class ErpViewModel(
 
     fun deletePurchases(purchaseIds: List<String>, reason: String = "") {
         if (purchaseIds.isEmpty()) return
+        val actionKey = "delete_purchases"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.deletePurchases(purchaseIds, reason)
-                ?: tradeRepo!!.deletePurchases(s.activeShop, s.activeRole, purchaseIds, reason)
-            res.onSuccess { count ->
-                if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count purchase transaction(s)")
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to delete purchases")
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.deletePurchases(purchaseIds, reason)
+                    ?: tradeRepo!!.deletePurchases(s.activeShop, s.activeRole, purchaseIds, reason)
+                res.onSuccess { count ->
+                    if (isDemo) syncDemoState()
+                    showSnackbar("Deleted $count purchase transaction(s)")
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to delete purchases")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -666,16 +735,22 @@ class ErpViewModel(
 
     fun deleteExpenses(expenseIds: List<String>, reason: String = "") {
         if (expenseIds.isEmpty()) return
+        val actionKey = "delete_expenses"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.deleteExpenses(expenseIds, reason)
-                ?: financeRepo!!.deleteExpenses(s.activeShop, s.activeRole, expenseIds, reason)
-            res.onSuccess { count ->
-                if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count expense record(s)")
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to delete expenses")
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.deleteExpenses(expenseIds, reason)
+                    ?: financeRepo!!.deleteExpenses(s.activeShop, s.activeRole, expenseIds, reason)
+                res.onSuccess { count ->
+                    if (isDemo) syncDemoState()
+                    showSnackbar("Deleted $count expense record(s)")
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to delete expenses")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -687,7 +762,10 @@ class ErpViewModel(
                 ?: financeRepo!!.postManualJournal(s.activeShop, s.activeRole, debitCode, creditCode, amountPaisa, description)
         }
 
-    fun reverseJournalEntry(entry: JournalEntry) = runAction("Journal entry reversed with mirror entry") {
+    fun reverseJournalEntry(entry: JournalEntry) = runAction(
+        successMessage = "Journal entry reversed with mirror entry",
+        actionKey = "reverse_journal_${entry.id}"
+    ) {
         val s = _uiState.value
         demoSandbox?.reverseJournalEntry(entry)
             ?: financeRepo!!.reverseJournalEntry(s.activeShop, s.activeRole, entry)
@@ -695,32 +773,44 @@ class ErpViewModel(
 
     fun deleteJournalEntries(entryIds: List<String>, reason: String = "") {
         if (entryIds.isEmpty()) return
+        val actionKey = "delete_journals"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.deleteJournalEntries(entryIds, reason)
-                ?: financeRepo!!.deleteJournalEntries(s.activeShop, s.activeRole, entryIds, reason)
-            res.onSuccess { count ->
-                if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count journal entry(ies) & rolled back balances")
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to delete journal entries")
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.deleteJournalEntries(entryIds, reason)
+                    ?: financeRepo!!.deleteJournalEntries(s.activeShop, s.activeRole, entryIds, reason)
+                res.onSuccess { count ->
+                    if (isDemo) syncDemoState()
+                    showSnackbar("Deleted $count journal entry(ies) & rolled back balances")
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to delete journal entries")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
 
     fun deletePayments(paymentIds: List<String>) {
         if (paymentIds.isEmpty()) return
+        val actionKey = "delete_payments"
+        if (!activeActionKeys.add(actionKey)) return
         viewModelScope.launch {
-            syncActiveActor()
-            val s = _uiState.value
-            val res = demoSandbox?.deletePayments(paymentIds)
-                ?: financeRepo!!.deletePayments(s.activeShop, s.activeRole, paymentIds)
-            res.onSuccess { count ->
-                if (isDemo) syncDemoState()
-                showSnackbar("Deleted $count payment record(s)")
-            }.onFailure { err ->
-                showSnackbar(err.localizedMessage ?: "Failed to delete payments")
+            try {
+                syncActiveActor()
+                val s = _uiState.value
+                val res = demoSandbox?.deletePayments(paymentIds)
+                    ?: financeRepo!!.deletePayments(s.activeShop, s.activeRole, paymentIds)
+                res.onSuccess { count ->
+                    if (isDemo) syncDemoState()
+                    showSnackbar("Deleted $count payment record(s)")
+                }.onFailure { err ->
+                    showSnackbar(err.localizedMessage ?: "Failed to delete payments")
+                }
+            } finally {
+                activeActionKeys.remove(actionKey)
             }
         }
     }
@@ -1019,6 +1109,10 @@ class ErpViewModel(
                 ?: financeRepo!!.deleteStaffMember(s.activeShop.id, s.activeRole, staffId, staffName, s.activeShop.rolePermissions)
         }
 
+    suspend fun buildBackupJsonAsync(): String = withContext(Dispatchers.Default) {
+        buildBackupJson()
+    }
+
     fun buildBackupJson(): String {
         val s = _uiState.value
         return JSONObject().apply {
@@ -1238,5 +1332,6 @@ class ErpViewModel(
 
     private companion object {
         const val TAG = "ErpViewModel"
+        val CORE_STREAMS = setOf("products", "sales", "purchases", "expenses", "accounts", "journals")
     }
 }

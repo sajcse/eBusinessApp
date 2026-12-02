@@ -26,14 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,10 +43,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
+import com.example.data.update.AppUpdateController
 import com.example.data.update.UpdateUiState
 import com.example.domain.AppLanguage
 import com.example.domain.AppReleaseInfo
@@ -84,9 +82,18 @@ fun AppUpdatesSettingsCard(
     configuredRepo: String,
     onCheckForUpdates: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
-    onSaveRepo: (String) -> Result<String>
+    @Suppress("UNUSED_PARAMETER") onSaveRepo: (String) -> Result<String> = { Result.success(it) }
 ) {
-    var showRepoDialog by remember { mutableStateOf(false) }
+    val displayRepo = AppUpdateController.DEFAULT_GITHUB_REPO.let { fallback ->
+        val candidate = configuredRepo.trim()
+        if (candidate.equals("sajcse/eBusinessApp", ignoreCase = true) ||
+            candidate.isBlank()
+        ) {
+            fallback
+        } else {
+            candidate
+        }
+    }
 
     val (pillLabel, pillColor) = when (updateState) {
         is UpdateUiState.UpdateAvailable -> ErpStrings.tr(lang, "UPDATE READY", "আপডেট প্রস্তুত") to RoyalBlue
@@ -145,18 +152,10 @@ fun AppUpdatesSettingsCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            text = "v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelMedium,
                             fontFamily = MonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = BuildConfig.APPLICATION_ID,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = MonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -166,53 +165,42 @@ fun AppUpdatesSettingsCard(
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_update_repo_readonly")
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = ErpStrings.tr(lang, "Public GitHub Repository", "পাবলিক গিটহাব রিপোজিটরি"),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = configuredRepo.ifBlank {
-                                ErpStrings.tr(lang, "Not linked yet (owner/repo)", "যুক্ত করা হয়নি (owner/repo)")
-                            },
+                            text = displayRepo,
                             style = MaterialTheme.typography.bodySmall,
-                            fontFamily = if (configuredRepo.isNotBlank()) MonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
+                            fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (configuredRepo.isNotBlank()) MaterialTheme.colorScheme.onSurface else AmberWarning,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    TextButton(
-                        onClick = { showRepoDialog = true },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_edit_update_repo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = ErpStrings.tr(lang, "Configure Repository", "রিপোজিটরি সেট করুন"),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (configuredRepo.isBlank()) {
-                                ErpStrings.tr(lang, "Set Repo", "সেট করুন")
-                            } else {
-                                ErpStrings.tr(lang, "Edit", "পরিবর্তন")
-                            }
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = ErpStrings.tr(lang, "Read-only repository", "শুধুমাত্র পাঠযোগ্য রিপোজিটরি"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
 
@@ -246,14 +234,14 @@ fun AppUpdatesSettingsCard(
 
                 is UpdateUiState.ReadyToInstall -> ErpStrings.tr(
                     lang,
-                    "v${updateState.downloadedVersionName} (Build ${updateState.downloadedVersionCode}) is verified and ready to install.",
-                    "v${updateState.downloadedVersionName} (Build ${updateState.downloadedVersionCode}) যাচাই সম্পন্ন এবং ইনস্টলের জন্য প্রস্তুত।"
+                    "v${updateState.downloadedVersionName} is verified and ready to install.",
+                    "v${updateState.downloadedVersionName} যাচাই সম্পন্ন এবং ইনস্টলের জন্য প্রস্তুত।"
                 ) to EmeraldSuccess
 
                 is UpdateUiState.Installing -> ErpStrings.tr(
                     lang,
-                    "Installing v${updateState.downloadedVersionName} (Build ${updateState.downloadedVersionCode})… Confirm Android's Update prompt.",
-                    "v${updateState.downloadedVersionName} (Build ${updateState.downloadedVersionCode}) ইনস্টল হচ্ছে… অ্যান্ড্রয়েডের Update বাটনে ট্যাপ করুন।"
+                    "Installing v${updateState.downloadedVersionName}… Confirm Android's Update prompt.",
+                    "v${updateState.downloadedVersionName} ইনস্টল হচ্ছে… অ্যান্ড্রয়েডের Update বাটনে ট্যাপ করুন।"
                 ) to RoyalBlue
 
                 is UpdateUiState.Error -> updateState.message to CrimsonAlert
@@ -310,13 +298,7 @@ fun AppUpdatesSettingsCard(
             } else {
                 OutlinedButton(
                     enabled = updateState !is UpdateUiState.Checking,
-                    onClick = {
-                        if (configuredRepo.isBlank()) {
-                            showRepoDialog = true
-                        } else {
-                            onCheckForUpdates()
-                        }
-                    },
+                    onClick = onCheckForUpdates,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -332,17 +314,13 @@ fun AppUpdatesSettingsCard(
                         Text(ErpStrings.tr(lang, "Checking GitHub Releases...", "গিটহাব রিলিজ যাচাই হচ্ছে..."))
                     } else {
                         Icon(
-                            imageVector = if (configuredRepo.isBlank()) Icons.Filled.Edit else Icons.Filled.Refresh,
+                            imageVector = Icons.Filled.Refresh,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (configuredRepo.isBlank()) {
-                                ErpStrings.tr(lang, "Configure GitHub Repo", "গিটহাব রিপো সেট করুন")
-                            } else {
-                                ErpStrings.tr(lang, "Check for Updates", "আপডেট চেক করুন")
-                            },
+                            text = ErpStrings.tr(lang, "Check for Updates", "আপডেট চেক করুন"),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -350,101 +328,6 @@ fun AppUpdatesSettingsCard(
             }
         }
     }
-
-    if (showRepoDialog) {
-        ConfigureGitHubRepoDialog(
-            lang = lang,
-            initialRepo = configuredRepo,
-            onDismiss = { showRepoDialog = false },
-            onSave = { raw ->
-                val result = onSaveRepo(raw)
-                if (result.isSuccess) {
-                    showRepoDialog = false
-                    if (result.getOrNull().orEmpty().isNotBlank()) {
-                        onCheckForUpdates()
-                    }
-                }
-                result
-            }
-        )
-    }
-}
-
-@Composable
-private fun ConfigureGitHubRepoDialog(
-    lang: AppLanguage,
-    initialRepo: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Result<String>
-) {
-    var repoInput by remember(initialRepo) { mutableStateOf(initialRepo) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
-        title = {
-            Text(
-                text = ErpStrings.tr(lang, "GitHub Releases Repository", "গিটহাব রিলিজ রিপোজিটরি"),
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = ErpStrings.tr(
-                        lang,
-                        "Enter your public GitHub repository as owner/repo (or paste its GitHub URL). Attach your signed release APK to each GitHub Release.",
-                        "আপনার পাবলিক গিটহাব রিপোজিটরি owner/repo ফরম্যাটে লিখুন। প্রতিটি গিটহাব রিলিজে সাইন করা APK ফাইল যুক্ত করুন।"
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = repoInput,
-                    onValueChange = {
-                        repoInput = it
-                        errorMessage = null
-                    },
-                    label = { Text(ErpStrings.tr(lang, "Repository (owner/repo)", "রিপোজিটরি (owner/repo)")) },
-                    placeholder = { Text("sajcse/eBusinessApp") },
-                    singleLine = true,
-                    isError = errorMessage != null,
-                    supportingText = errorMessage?.let { msg -> { Text(msg, color = CrimsonAlert) } },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("update_repo_input")
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val result = onSave(repoInput)
-                    if (result.isFailure) {
-                        errorMessage = result.exceptionOrNull()?.message ?: "Invalid repository format."
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("update_repo_save_button")
-            ) {
-                Text(ErpStrings.tr(lang, "Save & Check", "সেভ ও চেক করুন"), fontWeight = FontWeight.SemiBold)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("update_repo_cancel_button")
-            ) {
-                Text(ErpStrings.tr(lang, "Cancel", "বাতিল"))
-            }
-        }
-    )
 }
 
 @Composable
@@ -1010,7 +893,7 @@ private fun ReadyToInstallContent(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "v$downloadedVersionName (Build $downloadedVersionCode) • ${release.apkName}",
+                    text = "v$downloadedVersionName • ${release.apkName}",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = MonoFontFamily,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1099,8 +982,8 @@ private fun InstallingContent(
         Text(
             text = ErpStrings.tr(
                 lang,
-                "Preparing v$versionName (Build $versionCode). Tap 'Update' on Android's system dialog—the app will restart automatically once installed.",
-                "v$versionName (Build $versionCode) প্রস্তুত হচ্ছে। অ্যান্ড্রয়েডের সিস্টেম ডায়ালগে 'Update' ট্যাপ করুন—ইনস্টল শেষ হলে অ্যাপ নতুন ভার্সনে চালু হবে।"
+                "Preparing v$versionName. Tap 'Update' on Android's system dialog—the app will restart automatically once installed.",
+                "v$versionName প্রস্তুত হচ্ছে। অ্যান্ড্রয়েডের সিস্টেম ডায়ালগে 'Update' ট্যাপ করুন—ইনস্টল শেষ হলে অ্যাপ নতুন ভার্সনে চালু হবে।"
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

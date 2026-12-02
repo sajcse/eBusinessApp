@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +23,6 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
@@ -44,7 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -73,7 +75,6 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenShopCreation: () -> Unit,
     onOpenUserAccess: () -> Unit,
-    onOpenAuditTrail: () -> Unit,
     onBuildBackupJson: () -> String,
     onSignOut: () -> Unit,
     onDeleteAccountPermanently: () -> Unit,
@@ -84,12 +85,14 @@ fun SettingsScreen(
     onSaveUpdateRepo: (String) -> Result<String> = { Result.success(it) }
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lang = state.language
     val shop = state.activeShop
     val canDeleteClientAccount = PermissionGuard.hasPermission(state.activeRole, Permission.DELETE_CLIENT_ACCOUNT, shop.rolePermissions)
 
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         SubScreenTopBar(title = ErpStrings.settings(lang), onBack = onBack)
@@ -216,55 +219,52 @@ fun SettingsScreen(
                 )
             }
 
-            // 3. Immutable Audit Trail & JSON Backup
+            // 3. JSON Data Backup
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = CardDefaults.outlinedCardBorder(),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Immutable Audit Trail (${state.auditLogs.size})", style = MaterialTheme.typography.titleMedium)
-                            OutlinedButton(
-                                onClick = {
-                                    ExportManager.exportJsonBackupAndShare(context, shop.shopName, onBuildBackupJson())
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Backup JSON", maxLines = 1, softWrap = false)
-                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("Data Backup", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Export shop records as a portable JSON backup.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         OutlinedButton(
-                            onClick = onOpenAuditTrail,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().testTag("settings_view_full_audit_trail_button")
-                        ) {
-                            Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("View Full Accounting Audit Trail & History")
-                        }
-                        state.auditLogs.take(6).forEach { log ->
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${log.module} • ${log.action}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                                    StatusPill(log.actorRole, EmeraldSuccess)
-                                }
-                                Text(log.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    LastUpdatedByTag(log.lastUpdatedBy)
-                                    log.createdAt?.toDate()?.time?.let { t ->
-                                        Text(MoneyUtils.formatDateTime(t), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            enabled = !isExporting,
+                            onClick = {
+                                if (isExporting) return@OutlinedButton
+                                isExporting = true
+                                scope.launch {
+                                    try {
+                                        ExportManager.exportJsonBackupAndShareAsync(context, shop.shopName, onBuildBackupJson)
+                                            .onFailure { err ->
+                                                Toast.makeText(context, "Backup export failed: ${err.message}", Toast.LENGTH_SHORT).show()
+                                            }
+                                    } finally {
+                                        isExporting = false
                                     }
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                            }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Backup JSON", maxLines = 1, softWrap = false)
                         }
                     }
                 }
