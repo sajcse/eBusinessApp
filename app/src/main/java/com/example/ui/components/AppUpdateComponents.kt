@@ -407,7 +407,7 @@ private fun ConfigureGitHubRepoDialog(
                         errorMessage = null
                     },
                     label = { Text(ErpStrings.tr(lang, "Repository (owner/repo)", "রিপোজিটরি (owner/repo)")) },
-                    placeholder = { Text("sajcse/eBusinessAPP") },
+                    placeholder = { Text("sajcse/eBusinessApp") },
                     singleLine = true,
                     isError = errorMessage != null,
                     supportingText = errorMessage?.let { msg -> { Text(msg, color = CrimsonAlert) } },
@@ -931,7 +931,7 @@ private fun PermissionRequiredContent(
         Text(
             text = ErpStrings.tr(
                 lang,
-                "Android requires one-time permission to install updates directly from eBusinessAPP. Tap below, turn on 'Allow from this source', then return to finish installing automatically.",
+                "Android requires one-time permission to install updates directly from eBusinessApp. Tap below, turn on 'Allow from this source', then return to finish installing automatically.",
                 "সরাসরি আপডেট ইনস্টল করতে অ্যান্ড্রয়েডে একবার 'Allow from this source' চালু করতে হবে। নিচের বাটনে ট্যাপ করে অনুমতি দিন, ফিরে এলেই ইনস্টল শুরু হবে।"
             ),
             style = MaterialTheme.typography.bodySmall,

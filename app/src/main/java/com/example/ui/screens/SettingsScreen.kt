@@ -300,7 +300,7 @@ fun SettingsScreen(
                                 Text("Danger Zone", style = MaterialTheme.typography.titleMedium, color = CrimsonAlert, fontWeight = FontWeight.Bold)
                             }
                             Text(
-                                "Permanently delete your eBusinessAPP account, all shops, products, sales, purchases, expenses, and accounting ledgers. This action cannot be undone.",
+                                "Permanently delete your eBusinessApp account, all shops, products, sales, purchases, expenses, and accounting ledgers. This action cannot be undone.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

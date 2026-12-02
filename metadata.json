@@ -1,5 +1,5 @@
 {
-  "name": "eBusinessAPP",
+  "name": "eBusinessApp",
   "description": "Mobile-first retail shop ERP with inventory, POS sales, purchases, double-entry accounting, expenses, and analytics in BDT.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

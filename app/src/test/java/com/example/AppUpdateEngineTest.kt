@@ -18,16 +18,16 @@ class AppUpdateEngineTest {
 
     @Test
     fun normalizeAndValidateRepoSlug_handlesUrlsAndPlainSlugs() {
-        assertEquals("myshop/eBusinessAPP", AppUpdateEngine.normalizeRepoSlug("myshop/eBusinessAPP"))
+        assertEquals("myshop/eBusinessApp", AppUpdateEngine.normalizeRepoSlug("myshop/eBusinessApp"))
         assertEquals(
-            "myshop/eBusinessAPP",
-            AppUpdateEngine.normalizeRepoSlug("https://github.com/myshop/eBusinessAPP.git")
+            "myshop/eBusinessApp",
+            AppUpdateEngine.normalizeRepoSlug("https://github.com/myshop/eBusinessApp.git")
         )
         assertEquals(
-            "myshop/eBusinessAPP",
-            AppUpdateEngine.normalizeRepoSlug("https://github.com/myshop/eBusinessAPP/releases/latest")
+            "myshop/eBusinessApp",
+            AppUpdateEngine.normalizeRepoSlug("https://github.com/myshop/eBusinessApp/releases/latest")
         )
-        assertTrue(AppUpdateEngine.isValidRepoSlug("myshop/eBusinessAPP"))
+        assertTrue(AppUpdateEngine.isValidRepoSlug("myshop/eBusinessApp"))
         assertFalse(AppUpdateEngine.isValidRepoSlug("only-owner"))
         assertFalse(AppUpdateEngine.isValidRepoSlug("owner/repo with spaces"))
         assertFalse(AppUpdateEngine.isValidRepoSlug("../evil/repo"))
@@ -47,7 +47,7 @@ class AppUpdateEngineTest {
         val sampleJson = """
             {
               "tag_name": "v1.2.0",
-              "name": "eBusinessAPP v1.2.0",
+              "name": "eBusinessApp v1.2.0",
               "draft": false,
               "prerelease": false,
               "published_at": "2026-11-28T10:15:00Z",
@@ -56,17 +56,17 @@ class AppUpdateEngineTest {
                 {
                   "name": "app-debug.apk",
                   "size": 12000000,
-                  "browser_download_url": "https://github.com/myshop/eBusinessAPP/releases/download/v1.2.0/app-debug.apk"
+                  "browser_download_url": "https://github.com/myshop/eBusinessApp/releases/download/v1.2.0/app-debug.apk"
                 },
                 {
-                  "name": "eBusinessAPP-v1.2.0-release.apk",
+                  "name": "eBusinessApp-v1.2.0-release.apk",
                   "size": 14800000,
-                  "browser_download_url": "https://github.com/myshop/eBusinessAPP/releases/download/v1.2.0/eBusinessAPP-v1.2.0-release.apk"
+                  "browser_download_url": "https://github.com/myshop/eBusinessApp/releases/download/v1.2.0/eBusinessApp-v1.2.0-release.apk"
                 },
                 {
-                  "name": "eBusinessAPP-v1.2.0-release.apk.sha256",
+                  "name": "eBusinessApp-v1.2.0-release.apk.sha256",
                   "size": 120,
-                  "browser_download_url": "https://github.com/myshop/eBusinessAPP/releases/download/v1.2.0/eBusinessAPP-v1.2.0-release.apk.sha256"
+                  "browser_download_url": "https://github.com/myshop/eBusinessApp/releases/download/v1.2.0/eBusinessApp-v1.2.0-release.apk.sha256"
                 }
               ]
             }
@@ -78,7 +78,7 @@ class AppUpdateEngineTest {
         assertEquals("v1.2.0", release.tagName)
         assertEquals("1.2.0", release.versionName)
         assertEquals(3, release.parsedVersionCode)
-        assertEquals("eBusinessAPP-v1.2.0-release.apk", release.apkName)
+        assertEquals("eBusinessApp-v1.2.0-release.apk", release.apkName)
         assertEquals(14800000L, release.apkSizeBytes)
         assertEquals("a".repeat(64), release.expectedSha256)
         assertNotNull(release.sha256AssetUrl)
@@ -99,7 +99,7 @@ class AppUpdateEngineTest {
                 {
                   "name": "app-release.apk",
                   "size": 10000,
-                  "browser_download_url": "https://github.com/myshop/eBusinessAPP/releases/download/v2.0.0-beta.1/app-release.apk"
+                  "browser_download_url": "https://github.com/myshop/eBusinessApp/releases/download/v2.0.0-beta.1/app-release.apk"
                 }
               ]
             }
@@ -111,7 +111,7 @@ class AppUpdateEngineTest {
     fun isTrustedDownloadUrl_enforcesHttpsAndGitHubHosts() {
         assertTrue(
             AppUpdateEngine.isTrustedDownloadUrl(
-                "https://github.com/myshop/eBusinessAPP/releases/download/v1.1/app-release.apk"
+                "https://github.com/myshop/eBusinessApp/releases/download/v1.1/app-release.apk"
             )
         )
         assertTrue(
@@ -121,7 +121,7 @@ class AppUpdateEngineTest {
         )
         assertFalse(
             AppUpdateEngine.isTrustedDownloadUrl(
-                "http://github.com/myshop/eBusinessAPP/releases/download/v1.1/app-release.apk"
+                "http://github.com/myshop/eBusinessApp/releases/download/v1.1/app-release.apk"
             )
         )
         assertFalse(
@@ -160,16 +160,16 @@ class AppUpdateEngineTest {
         val json = """
             {
               "tag_name": "v1.0.1",
-              "name": "eBusinessAPP v1.0.1",
+              "name": "eBusinessApp v1.0.1",
               "draft": false,
               "prerelease": false,
               "body": "versionCode: 2\nsha256: $staleBodyHash",
               "assets": [
                 {
-                  "name": "eBusinessAPP-v1.0.1.apk",
+                  "name": "eBusinessApp-v1.0.1.apk",
                   "size": 15000000,
                   "digest": "sha256:$assetDigest",
-                  "browser_download_url": "https://github.com/sajcse/eBusinessAPP/releases/download/v1.0.1/eBusinessAPP-v1.0.1.apk"
+                  "browser_download_url": "https://github.com/sajcse/eBusinessApp/releases/download/v1.0.1/eBusinessApp-v1.0.1.apk"
                 }
               ]
             }

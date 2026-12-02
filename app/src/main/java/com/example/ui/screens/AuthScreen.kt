@@ -164,7 +164,7 @@ fun AuthScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Storefront,
-                            contentDescription = "eBusinessAPP Logo",
+                            contentDescription = "eBusinessApp Logo",
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
@@ -172,7 +172,7 @@ fun AuthScreen(
                 }
                 Column {
                     Text(
-                        text = "eBusinessAPP",
+                        text = "eBusinessApp",
                         style = MaterialTheme.typography.headlineSmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
@@ -193,7 +193,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_erp_hero_banner_1795285913138),
-                    contentDescription = "eBusinessAPP Workspace",
+                    contentDescription = "eBusinessApp Workspace",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -565,7 +565,7 @@ fun AuthScreen(
                 }
             }
             Text(
-                text = "eBusinessAPP • v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                text = "eBusinessApp • v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = MonoFontFamily,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),

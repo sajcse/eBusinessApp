@@ -99,11 +99,11 @@ private sealed interface ApkVerificationResult {
 class AppUpdateController(private val appContext: Context) {
 
     companion object {
-        const val DEFAULT_GITHUB_REPO = "sajcse/eBusinessAPP"
+        const val DEFAULT_GITHUB_REPO = "sajcse/eBusinessApp"
         private const val PREFS_NAME = "smart_shop_erp_updater"
         private const val KEY_GITHUB_REPO = "github_update_repo"
         private const val UPDATES_CACHE_DIR = "updates"
-        private const val USER_AGENT = "eBusinessAPP-Android/${BuildConfig.VERSION_NAME}"
+        private const val USER_AGENT = "eBusinessApp-Android/${BuildConfig.VERSION_NAME}"
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 30_000
         private const val MAX_REDIRECTS = 5
@@ -185,6 +185,10 @@ class AppUpdateController(private val appContext: Context) {
 
     private fun loadInitialRepo(): String {
         val saved = prefs.getString(KEY_GITHUB_REPO, null)?.trim().orEmpty()
+        if (saved.equals(DEFAULT_GITHUB_REPO, ignoreCase = true) && saved != DEFAULT_GITHUB_REPO) {
+            prefs.edit().putString(KEY_GITHUB_REPO, DEFAULT_GITHUB_REPO).apply()
+            return DEFAULT_GITHUB_REPO
+        }
         if (saved.isNotEmpty() && AppUpdateEngine.isValidRepoSlug(saved)) return saved
         return resolveBuildDefaultRepo()
     }

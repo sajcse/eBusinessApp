@@ -277,7 +277,7 @@ object AppUpdateEngine {
         val base = rawName.substringAfterLast('/').substringAfterLast('\\')
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
             .trim('.')
-            .ifBlank { "eBusinessAPP_update.apk" }
+            .ifBlank { "eBusinessApp_update.apk" }
         return if (base.lowercase(Locale.US).endsWith(".apk")) base else "$base.apk"
     }
 

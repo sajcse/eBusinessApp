@@ -41,7 +41,7 @@ import java.util.Date
 import java.util.UUID
 
 /**
- * Pure in-memory interactive Demo Sandbox for exploring eBusinessAPP without signing in.
+ * Pure in-memory interactive Demo Sandbox for exploring eBusinessApp without signing in.
  * Performs ZERO Firestore/Firebase Auth calls and executes the exact same domain engines
  * (InventoryEngine, AccountingEngine, PermissionGuard) as the cloud-backed workspace.
  */
